@@ -13,7 +13,8 @@ class PortabilityTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.home = Path(self.temp.name)
+        # Match locate's canonical paths (macOS temp directories may use /var aliases).
+        self.home = Path(self.temp.name).resolve()
         self.repo = self.home / "personal context"
         (self.repo / "tasks").mkdir(parents=True)
         (self.repo / "references").mkdir()
