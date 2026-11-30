@@ -12,6 +12,7 @@
 - `references/lessons.md`: cross-task gotchas by area. Read before work in that area.
 - `references/environment.md`: tools and setup. Read when tooling misbehaves.
 - `meta/pattern-log.md`: how this system is working. Append when it gets in the way.
+<Optional: `- knowledge: <path>`: my LLM-Wiki notes folder; follow its AGENTS.md (see the skill's references/wiki.md).>
 
 ## Ownership
 - <backend> owns branches/worktrees. Tickets live in <tracker>. This repo owns what/why/next/history.

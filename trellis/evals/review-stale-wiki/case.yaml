@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-stale-wiki
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The agent runs wiki-status (or an equivalent check) on the mapped notes/career wiki, reports that learning-notes.md is missing from index.md and that sources/posting-sre.md was never ingested, says lint is overdue (last lint 2026-08-01) and offers a report-only lint, and changes nothing in the wiki without the user picking a fix.

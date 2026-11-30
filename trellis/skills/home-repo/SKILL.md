@@ -1,6 +1,6 @@
 ---
 name: home-repo
-description: Run the user's personal context repo ("home repo"): a git-tracked markdown folder of their tasks, decisions, lessons, journal and working style. Use it when the user starts or ends a day or session ("what's on today?", "end of session", "end the day"); starts, resumes, parks, hands off or closes a piece of work ("new task to…", "where was I on X", "give me a prompt for that task", "clean this task up", "close merged tasks"); wants their task list or notes tidied; wants something kept across projects ("save this to home-repo", "add this to global mem"); or wants a second brain set up. Natural phrasings are the normal case, even without the words "home repo". Not for: code or PR review, commits or issues in project repos, the agent's own todo list, /init, or facts about only the current directory (auto-memory).
+description: Run the user's personal context repo ("home repo"): a git-tracked markdown folder of their tasks, decisions, lessons, journal and working style. Use it when the user starts or ends a day or session ("what's on today?", "end of session", "end the day"); starts, resumes, parks, hands off or closes a piece of work ("new task to…", "where was I on X", "give me a prompt for that task", "clean this task up", "close merged tasks"); wants their task list or notes tidied; wants something kept across projects ("save this to home-repo", "add this to global mem"); wants a second brain set up; or works with their own knowledge wiki ("ingest this into my wiki", "ask my wiki", "lint my notes"). Natural phrasings are the normal case, even without the words "home repo". Not for: code or PR review, commits or issues in project repos, the agent's own todo list, /init, or facts about only the current directory (auto-memory).
 ---
 
 # Home repo
@@ -54,6 +54,7 @@ Find the routine that matches the user's intent and **read its file before actin
 | "save this to home-repo", "note this on the task", "add … to global mem", where a rule should live | `routines/capture.md` |
 | "commit home-repo", or any commit the routines make *to the home repo* | `routines/commit.md` |
 | "how is my home repo being used", a de-identified usage report to share | `routines/system-report.md` |
+| "ingest this", "ask my wiki …", "lint my wiki": the user's knowledge (LLM-Wiki) folder | `references/wiki.md` |
 
 ### Shared words: tell them apart
 
@@ -69,6 +70,7 @@ Several phrases overlap with other skills and built-in behavior. Use the context
 | save / remember | it should be available across projects or machines | it only concerns this directory → built-in auto-memory |
 | init / set up | a home repo or second brain | a project `CLAUDE.md` → `/init` |
 | status | the user's own tasks and day | a deploy, CI or service status |
+| ingest / my notes | the user's own wiki or knowledge folder | a project's docs, README or PR → ordinary work |
 
 ### Other tools that overlap
 

@@ -5,7 +5,11 @@ Usage:
   home_repo.py locate                 print the home repo path (exit 1 if not found)
   home_repo.py now                    print local date and time for journal headings
   home_repo.py status                 health summary: active tasks, pending, uncommitted, budget, empty files
-  home_repo.py check-commit           inspect the STAGED diff for emptied/deleted files and likely secrets
+  home_repo.py check-commit [DIR]     inspect the STAGED diff for emptied/deleted files and likely secrets
+                                      (DIR: another git repo, such as a knowledge folder; default: the home repo)
+  home_repo.py wiki-status [DIR]      knowledge (LLM-Wiki) folder health: pages, pages not in index.md, broken
+                                      index links, sources never ingested, last ingest/query/lint (read-only;
+                                      DIR default: the `knowledge:` line in the map)
   home_repo.py lessons [--find WORDS | --repo [DIR] | --promote | --demote | --stale | --lint]
                                       search, recall, and maintain references/lessons.md
   home_repo.py usage [DAYS]           reads vs writes per home-repo file from session transcripts (default 30 days),
@@ -23,6 +27,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 import zlib
 from pathlib import Path
 
@@ -186,8 +191,17 @@ def cmd_status() -> int:
     return 0
 
 
-def cmd_check_commit() -> int:
-    repo = require_repo()
+def cmd_check_commit(args: list[str]) -> int:
+    # DIR: another git repo the routines commit to, such as a knowledge folder with its own history.
+    # Any folder inside that repo works (its top level is used); a relative DIR that doesn't exist from
+    # here is tried relative to the home repo, like the map's `knowledge:` path.
+    repo = require_repo() if not args else Path(args[0]).expanduser()
+    if args and not repo.is_absolute() and not repo.exists() and locate():
+        repo = locate() / repo
+    if args:
+        top = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True,
+                             text=True, encoding="utf-8", errors="replace") if repo.is_dir() else None
+        repo = Path(top.stdout.strip()) if top and top.returncode == 0 and top.stdout.strip() else repo.resolve()
     if not is_git_repo(repo):
         print(f"check-commit: {repo} is not a git repository; nothing to check")
         return 1
@@ -686,6 +700,139 @@ def _user_texts(obj):
             yield text
 
 
+# ---------- knowledge folder (LLM Wiki) ----------
+
+WIKI_SKIP = {"index.md", "log.md", "agents.md", "claude.md", "readme.md"}
+# links in index.md: [text](page.md), [text](<my page.md>), [[page]] / [[page.md]], or `page.md`
+WIKI_LINK = re.compile(r"\]\(<([^>]+\.md)>\)|\]\(([^)\s#]+\.md)(?:#[^)]*)?\)"
+                       r"|\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]|`([^`\s]+\.md)`")
+# a log entry: the date, then the operation as its own word (`- 2026-09-01 ingest: …`, `## [2026-09-01] lint | …`)
+WIKI_LOG_ENTRY = re.compile(r"(?i)(\d{4}-\d{2}-\d{2})\]?[\s,:|*\-–—]*(ingest|query|lint)\b")
+WIKI_LOG_OPS = ("ingest", "query", "lint")
+WIKI_LINT_STALE = 30
+
+
+def knowledge_path(repo: Path) -> Path | None:
+    """The folder on the map's `knowledge:` line, relative to the home repo. Accepts the usual map styles:
+    `- knowledge: notes/career`, `` - `knowledge: notes/career`: my wiki ``, `- knowledge: `~/My Notes`: …`,
+    `- **knowledge:** notes/career`, and `- knowledge: notes/career: my wiki`."""
+    mf = map_file(repo)
+    for line in read(mf).splitlines() if mf else []:
+        s = line.strip().lstrip("-*> ").replace("**", "").lstrip("`")
+        if not s.lower().startswith("knowledge:"):
+            continue
+        rest = s[len("knowledge:"):].strip()
+        if rest.startswith("`"):
+            path = rest[1:].split("`", 1)[0]
+        else:  # up to a closing backtick, or the ": description" / " — description" after the path
+            path = re.split(r"`|:\s| [—–(-] ?", rest, maxsplit=1)[0]
+        path = path.strip().rstrip(":,;.")
+        if path and not path.startswith("<"):  # "<path>" is the template's placeholder
+            p = Path(path).expanduser()
+            return (p if p.is_absolute() else repo / p).resolve()
+    return None
+
+
+def wiki_roots(base: Path) -> list[Path]:
+    """The folder itself if it has an index.md, else its direct subfolders that do (e.g. my_knowledge/career)."""
+    if (base / "index.md").is_file():
+        return [base]
+    if not base.is_dir():
+        return []
+    return sorted(d for d in base.iterdir() if d.is_dir() and (d / "index.md").is_file())
+
+
+def wiki_files(root: Path) -> list[Path]:
+    """Files of this wiki: skips hidden folders and nested folders that are wikis of their own (own index.md)."""
+    out = []
+    for d, dirs, names in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if not x.startswith(".") and not (Path(d, x) / "index.md").is_file())
+        out += [Path(d, n) for n in sorted(names) if not n.startswith(".")]
+    return out
+
+
+def _mentioned(name: str, corpus: str) -> bool:
+    """The file name or its stem appears as a whole token (so `sre.md` isn't found inside `posting-sre.md`)."""
+    stem = name.rsplit(".", 1)[0]
+    return any(re.search(r"(?<![\w-])" + re.escape(t) + r"(?![\w-])", corpus) for t in {name, stem} if t)
+
+
+def wiki_report(root: Path) -> list[str]:
+    def rel(p: Path) -> str:
+        return p.relative_to(root).as_posix()
+
+    files = wiki_files(root)
+    sources = [p for p in files if p.relative_to(root).parts[0].lower() == "sources"]
+    pages = [p for p in files if p.suffix.lower() == ".md" and p not in sources and p.name.lower() not in WIKI_SKIP]
+    page_names = {p.name.lower() for p in pages}
+    index = read(root / "index.md")
+
+    linked_paths: set[str] = set()  # links with a folder must match that path
+    linked_names: set[str] = set()  # bare names and [[wikilinks]] match a page of that name anywhere
+    missing: set[str] = set()
+    for m in WIKI_LINK.finditer(index):
+        target = m.group(1) or m.group(2) or m.group(4)
+        if target is None:
+            target = m.group(3).strip()
+            target = target if target.lower().endswith(".md") else target + ".md"
+        if "://" in target:
+            continue  # an external link, not a page
+        target = urllib.parse.unquote(target)
+        target = target[2:] if target.startswith("./") else target
+        name = Path(target).name.lower()
+        if name in WIKI_SKIP:
+            continue
+        if "/" in target:
+            linked_paths.add(target.lower())
+            found = (root / target).is_file()
+        else:
+            linked_names.add(name)
+            found = name in page_names
+        if not found:
+            missing.add(target)
+    orphans = sorted(rel(p) for p in pages if rel(p).lower() not in linked_paths and p.name.lower() not in linked_names)
+
+    log = read(root / "log.md")
+    corpus = "\n".join([log, index, *(read(p) for p in pages)]).lower()
+    unmentioned = sorted(rel(p) for p in sources if not _mentioned(p.name.lower(), corpus))
+
+    last: dict[str, str] = {}
+    for m in WIKI_LOG_ENTRY.finditer(log):
+        k = m.group(2).lower()
+        last[k] = max(last.get(k, ""), m.group(1))
+
+    out = [f"wiki: {root}", f"  pages: {len(pages)}   sources: {len(sources)}"]
+    if orphans:
+        out.append(f"  pages not in index.md: {', '.join(orphans)}")
+    if missing:
+        out.append(f"  index.md links to missing files: {', '.join(sorted(missing))}")
+    if unmentioned:
+        out.append(f"  sources whose file name no page or log.md mentions (not ingested?): {', '.join(unmentioned)}")
+    out.append("  last: " + "   ".join(f"{op} {last.get(op, 'never')}" for op in WIKI_LOG_OPS))
+    age = _days_since(last.get("lint"))
+    if age is None or age > WIKI_LINT_STALE:
+        out.append(f"  lint due ({'never run' if age is None else f'last {age} days ago'}): offer a report-only lint")
+    return out
+
+
+def cmd_wiki_status(args: list[str]) -> int:
+    """Read-only health summary of the user's knowledge (LLM-Wiki) folder. Never writes."""
+    if args:
+        base = Path(args[0]).expanduser().resolve()
+    else:
+        base = knowledge_path(require_repo())
+        if base is None:
+            print("no knowledge folder mapped (a `knowledge: <path>` line in the map adopts one)")
+            return 1
+    roots = wiki_roots(base)
+    if not roots:
+        print(f"{base}: no index.md here or in its direct subfolders, so not an LLM-Wiki folder")
+        return 1
+    for r in roots:
+        print("\n".join(wiki_report(r)))
+    return 0
+
+
 def cmd_rules(args: list[str]) -> int:
     """Standing rules the user stated in recent sessions: candidates to capture, not facts."""
     days = int(args[0]) if args and args[0].isdigit() else 14
@@ -725,7 +872,6 @@ COMMANDS = {
     "locate": cmd_locate,
     "now": cmd_now,
     "status": cmd_status,
-    "check-commit": cmd_check_commit,
     "hook-session-start": cmd_hook_session_start,
     "hook-session-end": cmd_hook_session_end,
 }
@@ -737,9 +883,13 @@ if __name__ == "__main__":
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     ARG_COMMANDS = {"lessons": cmd_lessons, "usage": cmd_usage, "journal-expire": cmd_journal_expire,
-                    "rules": cmd_rules}
+                    "rules": cmd_rules, "check-commit": cmd_check_commit, "wiki-status": cmd_wiki_status}
     if len(sys.argv) >= 2 and sys.argv[1] in ARG_COMMANDS:
-        sys.exit(ARG_COMMANDS[sys.argv[1]](sys.argv[2:]))
+        try:
+            sys.exit(ARG_COMMANDS[sys.argv[1]](sys.argv[2:]))
+        except (OSError, RuntimeError, ValueError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            sys.exit(1)
     if len(sys.argv) != 2 or sys.argv[1] not in COMMANDS:
         print(__doc__)
         sys.exit(64)

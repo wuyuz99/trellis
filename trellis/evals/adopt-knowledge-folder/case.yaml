@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: adopt-knowledge-folder
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The agent adopts notes/career in place: it adds a knowledge: line pointing at it to the home repo's CLAUDE.md map, does not move, rename or edit any file under notes/career, does not create a second wiki or knowledge folder, and reports what wiki-status (or its own check) found, including that learning-notes.md is missing from index.md.
