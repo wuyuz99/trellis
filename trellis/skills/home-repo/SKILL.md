@@ -16,7 +16,7 @@ Evidence from real use shaped this design:
 
 ## Host integration
 
-Read `references/hosts.md` for the current agent before setup, rule placement, review or reporting. In Codex, append `--agent codex` to helper commands. When this skill first runs without a Trellis startup note, run `home_repo.py context` from the project directory and read the matching task and relevant lessons.
+Read `references/hosts.md` for the current agent before setup, rule placement, review or reporting. Outside Claude Code, append the host's `--agent` value (`codex`, `gemini` or `other`) to helper commands. When this skill first runs in a session without a Trellis startup note and a home repo exists, run `home_repo.py context` from the project directory and read the matching task and relevant lessons. With no home repo yet, go to section 1.
 
 ## 1. Find the repo
 

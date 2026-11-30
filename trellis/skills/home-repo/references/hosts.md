@@ -2,22 +2,28 @@
 
 The task, journal, lesson, wiki and commit routines share the same Markdown data and Python helper. Use the current agent's integration below; do not configure another agent merely because its files exist.
 
-| Integration | Codex | Claude Code |
-|---|---|---|
-| User skill directory | `~/.agents/skills/` | `~/.claude/skills/` or plugin installation |
-| Global instructions | `$CODEX_HOME/AGENTS.md`, default `~/.codex/AGENTS.md` | `~/.claude/CLAUDE.md` |
-| Project instructions | `AGENTS.md` | `CLAUDE.md` |
-| Helper invocation | `python <skill-dir>/scripts/home_repo.py <command> --agent codex` | same command, without `--agent codex` |
-| Startup context | `context`, run through the global pointer or on first skill use | plugin SessionStart hook, or `context` for skill-only installs |
-| End-session journal | explicit end-session/close-task routine | same, plus SessionEnd pending-session hook |
-| Historical reads and rule extraction | unavailable; current conversation and repo history remain usable | `usage` and `rules` parse local Claude transcripts |
+| Integration | Claude Code | Codex | Gemini CLI | Other agents |
+|---|---|---|---|---|
+| User skill directory | `~/.claude/skills/` or plugin installation | `~/.agents/skills/` | `~/.gemini/skills/` (or the `~/.agents/skills/` alias) | the agent's skill folder, if it reads `SKILL.md`; otherwise point its instructions at this folder |
+| Global instructions | `~/.claude/CLAUDE.md` | `$CODEX_HOME/AGENTS.md`, default `~/.codex/AGENTS.md` | `~/.gemini/GEMINI.md` | the agent's user-level instruction file; ask the user if unsure |
+| Project instructions | `CLAUDE.md` | `AGENTS.md` | `GEMINI.md` (or names set in `context.fileName`) | `AGENTS.md` unless the agent documents another file |
+| `--agent` value | none (default) | `codex` | `gemini` | `other` |
+| Startup context | plugin SessionStart hook; skill-only installs get the `context` line in the global pointer, like Codex | `context`, run through the global pointer or on first skill use | same as Codex | same as Codex |
+| End-session journal | explicit routine, plus SessionEnd pending-session hook | explicit end-session/close-task routine | same as Codex | same as Codex |
+| Historical reads and rule extraction | `usage` and `rules` parse local Claude transcripts | unavailable; current conversation and repo history remain usable | same as Codex | same as Codex |
 
-Use `python3` or `py` if that is the available Python 3.9+ executable. Quote paths containing spaces. Core commands do not require Bash; the Claude hook launcher does.
+Helper invocation: `python <skill-dir>/scripts/home_repo.py <command> --agent <value>`, using the value from the table (no flag in Claude Code). Use `python3` or `py` if that is the available Python 3.9+ executable. Quote paths containing spaces. `doctor` checks the installation on any host (complete folder, not nested, Python, git, skill location, home repo); run it after installing or when the skill misbehaves. Core commands do not require Bash; the Claude hook launcher does.
 
-For Codex global instructions, honor `CODEX_HOME`. If a non-empty `AGENTS.override.md` exists there, it takes precedence: update that active file instead of adding an ignored pointer to `AGENTS.md`. Preserve unrelated instructions. Do not create `.claude` files during Codex-only setup. A home repo outside the workspace may require the host's normal filesystem approval; skill installation does not grant access.
+**Codex:** honor `CODEX_HOME`. If a non-empty `AGENTS.override.md` exists there, it takes precedence: update that active file instead of adding an ignored pointer to `AGENTS.md`.
+
+**Gemini CLI:** skills are experimental there and may need enabling in its settings; if `/skills` doesn't list `home-repo`, tell the user instead of working around it. `~/.gemini/GEMINI.md` may be shared with other Google tools, so add only the "Home repo" section and leave the rest untouched. Gemini reads `GEMINI.md` by default, not `AGENTS.md`; the skill reads the home repo's map itself, so don't change the user's `context.fileName` setting unasked.
+
+**Other agents:** use `--agent other`. If the agent doesn't load `SKILL.md` skills, add the global pointer with the absolute path to this skill's `SKILL.md` so the agent reads it when a routine is needed. Don't guess an instruction-file location: ask the user.
+
+For every non-Claude host: preserve unrelated instructions in the global file. Do not create `.claude` files. A home repo outside the workspace may require the host's normal filesystem approval; skill installation does not grant access.
 
 Location is shared across agents: `HOME_REPO` first, then `~/.config/trellis/home-repo.json` with `{"path": "<absolute path>"}`. If that config is absent, the helper reads the legacy `~/.claude/home-repo.json`. Preserve existing maps; `CLAUDE.md` in older checklists means the existing map, not a requirement to rename `AGENTS.md`.
 
-Codex does not use this package's Claude hook manifest. Never feed Codex transcripts into Claude's parser or claim automatic session-end capture. Run the end-session routine before leaving; an abruptly ended Codex session is not added to `meta/pending.md`. Skip Claude auto-memory sweeps in Codex. For `usage` and `rules`, `--agent codex` returns an explicit unavailable message without reading Claude logs. Missing telemetry must never justify deleting a reference or be reported as zero activity. In a repo shared by multiple agents, Claude transcript counts cover only Claude sessions; absence there is not proof that another agent never read a file.
+Only Claude Code uses this package's hook manifest. Never feed another agent's transcripts into Claude's parser or claim automatic session-end capture outside Claude Code. Run the end-session routine before leaving; an abruptly ended non-Claude session is not added to `meta/pending.md`. Skip Claude auto-memory sweeps elsewhere. For `usage` and `rules`, any non-Claude `--agent` value returns an explicit unavailable message without reading Claude logs. Missing telemetry must never justify deleting a reference or be reported as zero activity. In a repo shared by multiple agents, Claude transcript counts cover only Claude sessions; absence there is not proof that another agent never read a file.
 
-Installation and instruction paths follow the [Codex skills documentation](https://developers.openai.com/codex/skills) and [AGENTS.md documentation](https://developers.openai.com/codex/guides/agents-md).
+Installation and instruction paths follow the [Codex skills documentation](https://developers.openai.com/codex/skills), [AGENTS.md documentation](https://developers.openai.com/codex/guides/agents-md), [Gemini CLI skills](https://geminicli.com/docs/cli/skills/) and [GEMINI.md files](https://geminicli.com/docs/cli/gemini-md/).

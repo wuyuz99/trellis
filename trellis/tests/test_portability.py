@@ -94,16 +94,75 @@ class PortabilityTest(unittest.TestCase):
         result = self.run_helper("usage")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stdout, r"(?m)^agents\.md\s+1\s+0$")
-        self.assertIn("Codex and other agents are not measured", result.stdout)
+        self.assertIn("other agents (Codex, Gemini CLI, ...) are not measured", result.stdout)
         self.assertNotIn("never read in window", result.stdout)
 
-    def test_codex_metrics_are_unavailable_not_zero(self):
-        for command in ("usage", "rules"):
-            result = self.run_helper(command, "30", "--agent", "codex")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("unavailable", result.stdout)
-            self.assertNotIn("never read", result.stdout)
-            self.assertNotIn("0 candidate", result.stdout)
+    def test_non_claude_metrics_are_unavailable_not_zero(self):
+        for agent in ("codex", "gemini", "other"):
+            for command in ("usage", "rules"):
+                result = self.run_helper(command, "30", "--agent", agent)
+                self.assertEqual(result.returncode, 0, (agent, result.stderr))
+                self.assertIn("unavailable", result.stdout)
+                self.assertNotIn("never read", result.stdout)
+                self.assertNotIn("0 candidate", result.stdout)
+
+    def test_gemini_and_generic_context_without_claude_files(self):
+        self.config(".config/trellis/home-repo.json", self.repo)
+        for agent in ("gemini", "other"):
+            result = self.run_helper("context", "--agent", agent)
+            self.assertEqual(result.returncode, 0, (agent, result.stderr))
+            self.assertIn("tasks/test-task.md", result.stdout)
+            self.assertIn("Check the staged diff", result.stdout)
+        self.assertFalse((self.home / ".claude").exists())
+
+    def test_doctor_passes_for_complete_install(self):
+        self.config(".config/trellis/home-repo.json", self.repo)
+        for agent in ("codex", "gemini"):
+            result = self.run_helper("doctor", "--agent", agent)
+            self.assertEqual(result.returncode, 0, (agent, result.stdout))
+            self.assertIn(f"ok: in a {agent} user skill location", result.stdout)
+            self.assertIn("home repo at", result.stdout)
+            self.assertNotIn("FAIL", result.stdout)
+
+    def test_doctor_flags_broken_installs(self):
+        (self.skill / "routines/close-task.md").unlink()
+        result = self.run_helper("doctor", "--agent", "codex")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("routines/close-task.md", result.stdout)
+        shutil.rmtree(self.skill)
+        nested = self.skill / "home-repo"
+        shutil.copytree(Path(__file__).resolve().parents[1] / "skills/home-repo", nested)
+        (self.skill / "scripts").mkdir()
+        shutil.copy(nested / "scripts/home_repo.py", self.skill / "scripts/home_repo.py")
+        result = self.run_helper("doctor", "--agent", "other")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("SKILL.md missing", result.stdout)
+        self.assertIn("nested copy", result.stdout)
+        self.assertIn("routines/ missing", result.stdout)
+
+    def test_status_flags_emptied_files_but_not_fresh_ones(self):
+        self.config(".config/trellis/home-repo.json", self.repo)
+        g = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        (self.repo / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+        (self.repo / "tasks/backlog.md").write_text("# Backlog\n", encoding="utf-8")
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        subprocess.run(g + ["add", "-A"], check=True)
+        subprocess.run(g + ["commit", "-qm", "init"], check=True)
+        result = self.run_helper("status")
+        self.assertNotIn("possibly emptied", result.stdout)
+        (self.repo / "tasks/test-task.md").write_text("# test-task\n", encoding="utf-8")
+        result = self.run_helper("status")
+        self.assertIn("possibly emptied files: tasks/test-task.md", result.stdout)
+
+    def test_no_repo_messages_say_how_to_start(self):
+        result = self.run_helper("locate")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("set up my home repo", result.stderr)
+        result = self.run_helper("context", "--agent", "codex")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("No home repo yet", result.stdout)
+        result = self.run_helper("hook-session-start")
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
 
     def test_invalid_agent_is_rejected(self):
         for args in (("status", "--agent"), ("status", "--agent", "unknown")):

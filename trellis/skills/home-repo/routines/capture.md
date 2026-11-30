@@ -25,6 +25,6 @@ Confirm the location with a one-line reply ("Saved to references/lessons.md unde
 | Must hold in **every** session, safety-critical | the current host's global instruction file (`references/hosts.md`), "Home repo" section (keep it to 1–3 hard rules) |
 | About how the home repo itself works | the repo's `CLAUDE.md` (watch the 40-line budget) |
 | Context that's useful but not always needed | a `references/` file, pointed to from `CLAUDE.md` |
-| Only about one project directory | that project's host instruction file (`AGENTS.md` for Codex, `CLAUDE.md` for Claude Code) or available directory memory |
+| Only about one project directory | that project's host instruction file (see `references/hosts.md`) or available directory memory |
 
 After changing the global file, tell the user: **sessions that are already running won't pick it up until they restart.**
