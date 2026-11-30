@@ -33,9 +33,9 @@ journal bullet → task Gotcha → lesson (seen 1) → lesson (seen ≥3) → ru
 | lesson → enforced | `seen ≥ 3`, or `cost: high` | **agent proposes, user approves** |
 
 "Enforced" means the cheapest form that makes the mistake hard to repeat:
-1. A line in the relevant project's `CLAUDE.md`, or the global hard rules if it applies everywhere (see `routines/capture.md`).
+1. A line in the relevant project's instruction file (`AGENTS.md` in Codex, `CLAUDE.md` in Claude Code), or the global hard rules if it applies everywhere (see `routines/capture.md`).
 2. A check in a script or hook. For example, the commit guard here exists because a commit once emptied a file.
-3. A step in a routine checklist, or a new skill if it's a multi-step workflow. A new skill goes in the home repo's `skills/` folder if it has one (Home Repo pattern), so it's versioned with the lesson that produced it. Claude Code doesn't load skills from that folder on its own, so also link it into `~/.claude/skills/` (or follow the repo's own install step if it has one). Without a `skills/` folder, write it to `~/.claude/skills/` directly.
+3. A step in a routine checklist, or a new skill if it's a multi-step workflow. A new skill goes in the home repo's `skills/` folder if it has one (Home Repo pattern), so it's versioned with the lesson that produced it. Link or copy it into the current host's skill directory (`references/hosts.md`), or follow the repo's own installation step. Without a versioned `skills/` folder, use the host's skill directory directly.
 
 After promoting a lesson, mark it `(…; promoted: <where>)`. Keep it in lessons.md, since it still explains *why* the rule exists.
 
@@ -43,7 +43,7 @@ Checks are earned, not assumed: if a lesson has `seen: 1` and low cost, keep it 
 
 ## 3. Recall at the right moment
 
-The agent shouldn't have to remember to search. The SessionStart hook works out the current repo from the working directory and lists the lessons tagged for it, then lessons tagged `*` (those in the same areas as the repo's lessons first, then high-cost ones), up to a short limit. A matching task file is pointed to the same way. Before starting work in a repo, skim those lessons. When one of them saves you from a mistake, reinforce it.
+The agent shouldn't have to remember to search. The Claude Code SessionStart hook, or `home_repo.py context` in Codex, works out the current repo from the working directory and lists the lessons tagged for it, then lessons tagged `*` (those in the same areas as the repo's lessons first, then high-cost ones), up to a short limit. A matching task file is pointed to the same way. Before starting work in a repo, skim those lessons. When one of them saves you from a mistake, reinforce it.
 
 ## 4. Demotion: remove what isn't needed
 

@@ -17,7 +17,7 @@ Write only `meta/system-report-YYYY-MM-DD.md`. Don't commit or push it; the user
 Content of journals, tasks or references; project, client, employer or people names; code, commands, URLs, hosts, IPs, paths outside the repo's own structure; secrets or account names. If you're unsure, leave it out. Paraphrase can leak too: "switched the billing service's DB" is a leak.
 
 ## Sections
-0. **Run context and hypotheses** (first, because they are why the report exists). Context: plugin version, date range, sessions analyzed, active days, which file is the map (`CLAUDE.md`, `AGENTS.md`, or an import). Then, for each question below, the numbers, how they were measured, and a verdict: supported / not supported / not enough data. Never estimate; say what couldn't be measured.
+0. **Run context and hypotheses** (first, because they are why the report exists). Context: agent, Trellis version, date range, sessions analyzed, active days, which file is the map (`CLAUDE.md`, `AGENTS.md`, or an import). Then, for each question below, the numbers, how they were measured, and a verdict: supported / not supported / not enough data. Never estimate; say what couldn't be measured.
    - **H1. Context loading.** When a task file was relevant, was it read early and unprompted / only when asked / late / never? How often did the SessionStart hook point at a task?
    - **H2. Lesson reuse.** Lessons recalled at session start, and how many of those were later reinforced; lessons new / reinforced / promoted / demoted (from `usage`); near-duplicates.
    - **H3. Unjournaled sessions.** `pending.md` entries classified as real / trivial (false alarm) / journaled later; whether start-day caught up on them.
@@ -32,7 +32,7 @@ Content of journals, tasks or references; project, client, employer or people na
 ## Process
 - Start with `home_repo.py usage 30`: reads vs. writes per file and lesson new/reinforced/promoted/demoted counts. Report it with generic labels for non-system files. **The health metric is reads, not writes**: what fraction of what was saved got read again, and how many recalled lessons were reinforced. Writes alone only show that the system is busy.
 - Counts from shell commands are heuristic (a command that mentions the repo path is attributed to the files it names), so present them as approximate.
-- Read session logs (`~/.claude/projects/**/*.jsonl`) only to count and classify. Never copy from them.
+- Claude Code only: read session logs (`~/.claude/projects/**/*.jsonl`) to count and classify. Never copy from them. Codex: append `--agent codex` to helper commands; historical transcript metrics and automatic pending-session coverage are unavailable. Report them as unavailable, not zero, and use repo files, git history and the current conversation for the remaining sections.
 - Before showing the report, check every line against the allowlist, then say how many lines were removed or rewritten.
 - Show the full report and wait for approval. The user may ask for more removals.
 - If a previous report exists, add a short "Changes since <date>" section comparing the numbers.
