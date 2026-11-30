@@ -70,6 +70,32 @@ class PortabilityTest(unittest.TestCase):
         (self.home / ".config/trellis/home-repo.json").write_text("broken", encoding="utf-8")
         self.assertEqual(self.run_helper("locate").returncode, 1)
 
+    def test_invalid_setting_does_not_select_current_repo(self):
+        self.cwd = self.repo
+        self.config(".config/trellis/home-repo.json", self.home / "missing")
+        self.assertEqual(self.run_helper("locate").returncode, 1)
+        (self.home / ".config/trellis/home-repo.json").write_text("broken", encoding="utf-8")
+        self.assertEqual(self.run_helper("locate").returncode, 1)
+
+    def test_invalid_environment_does_not_select_configured_repo(self):
+        self.config(".config/trellis/home-repo.json", self.repo)
+        self.env["HOME_REPO"] = str(self.home / "missing")
+        self.assertEqual(self.run_helper("locate").returncode, 1)
+
+    def test_claude_usage_tracks_shell_reads_of_agents_map(self):
+        self.config(".config/trellis/home-repo.json", self.repo)
+        transcript = self.home / ".claude/projects/example/session.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Bash", "input": {
+                "command": 'cat "' + (self.repo / "AGENTS.md").as_posix() + '"'}}
+        ]}}) + "\n", encoding="utf-8")
+        result = self.run_helper("usage")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"(?m)^agents\.md\s+1\s+0$")
+        self.assertIn("Codex and other agents are not measured", result.stdout)
+        self.assertNotIn("never read in window", result.stdout)
+
     def test_codex_metrics_are_unavailable_not_zero(self):
         for command in ("usage", "rules"):
             result = self.run_helper(command, "30", "--agent", "codex")

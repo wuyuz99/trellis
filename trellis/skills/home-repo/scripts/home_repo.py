@@ -59,14 +59,15 @@ def locate() -> Path | None:
     configured = bool(env) or has_config
     if env:
         explicit.append(("$HOME_REPO", Path(env).expanduser()))
-    if has_config:
+    elif has_config:
         try:
             explicit.append((str(config), Path(json.loads(config.read_text(encoding="utf-8"))["path"]).expanduser()))
         except (ValueError, KeyError, OSError, TypeError):
             print(f"home-repo: cannot read {config}", file=sys.stderr)
+            return None
     candidates = [p for _, p in explicit]
     cwd = Path.cwd()
-    if (cwd / "tasks" / "active.md").is_file():
+    if not configured and (cwd / "tasks" / "active.md").is_file():
         candidates.append(cwd)  # running inside a home repo
     if not configured:
         # default locations only when nothing is configured: a configured repo that isn't valid
@@ -407,7 +408,7 @@ READ_TOOLS = {"Read", "Grep", "Glob", "NotebookRead"}
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 SHELL_TOOLS = {"Bash", "PowerShell"}
 # Repo-relative files named in a shell command, and signs that the command writes rather than reads.
-SHELL_FILE = re.compile(r"(?<![\w.-])((?:tasks|journal|references|meta)/[\w./-]+?\.md|CLAUDE\.md|inbox\.md|GUIDE\.md)\b")
+SHELL_FILE = re.compile(r"(?<![\w.-])((?:tasks|journal|references|meta)/[\w./-]+?\.md|CLAUDE\.md|AGENTS\.md|inbox\.md|GUIDE\.md)\b")
 JOURNAL_FILE = re.compile(r"journal/(\d{4}-\d{2}-\d{2})\.md")
 TIMESTAMP = re.compile(r'"timestamp"\s*:\s*"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})[^"]*?(Z|[+-]\d{2}:\d{2})?"')
 SHELL_WRITE = re.compile(r"(?<![<2&])>{1,2}(?!&)|\btee\b|\bsed\s+-i|\b(?:mv|rm|cp)\s|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item")
@@ -529,6 +530,7 @@ def cmd_usage(args: list[str]) -> int:
                         reads.setdefault(rel, set()).add(t.stem)
         sessions_touching += touched
 
+    print("coverage: local Claude Code transcripts only; Codex and other agents are not measured.")
     print(f"window: last {days} days; transcripts scanned: {sessions_total}; touching home repo: {sessions_touching}")
     files = sorted({*reads, *writes}, key=lambda f: (-len(reads.get(f, ())), f))
     print(f"{'file':55} {'read in N sessions':>18} {'writes':>7}")
@@ -539,7 +541,7 @@ def cmd_usage(args: list[str]) -> int:
                if ".git" not in p.parts and "archive" not in p.parts]
     never = [f for f in tracked if f not in reads]
     if never:
-        print(f"never read in window ({len(never)}): " + ", ".join(sorted(never)))
+        print(f"no observed read in Claude transcripts ({len(never)}): " + ", ".join(sorted(never)))
 
     log = git(repo, "log", f"--since={days}.days", "-p", "--format=", "--", "references/lessons.md")
     new, reinforced, promoted, demoted = lesson_changes(log)

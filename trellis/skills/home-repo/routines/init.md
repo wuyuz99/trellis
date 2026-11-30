@@ -11,7 +11,7 @@ Goal: a working repo in about 10 minutes, with nothing the user has to maintain 
    - **A knowledge (LLM-Wiki) folder** (`index.md` + `log.md`, or a `sources/` folder, often with its own `AGENTS.md`; e.g. a course's `my_knowledge/career/`): it's a companion to the home repo, not the home repo. Add one map line, `- knowledge: <path>`, and don't move, rename or edit anything in it. Run `home_repo.py wiki-status` to confirm it's read correctly and show the user the result. See `references/wiki.md`.
 2. **Look before asking.** Skim the folders under `~/projects`, the current host's global instructions, installed skills, available directory memory, and any notes folder with an `index.md` + `log.md` (a knowledge folder to map, step 1). That tells you their tools and projects without asking.
 3. **Ask at most 5 short questions:** role, current focus, task backend (worktree tool / git branches / none; see `references/backends.md`), working style, and anything that must never be stored. Use `AGENTS.md` for a new map. Preserve an existing map and its conventions. Add a one-line `CLAUDE.md` import only when setting up Claude Code alongside an `AGENTS.md` map.
-4. **Scaffold** with `git init`:
+4. **Scaffold** with `git init` for a new repo. When adopting, create only missing files and preserve the existing map; do not create a second map or replace existing content:
    - `AGENTS.md` from `templates/AGENTS.md`, under ~40 lines (with an optional Claude import, per step 3)
    - `tasks/active.md`, `tasks/backlog.md`, `tasks/archive/.gitkeep`
    - `journal/`, `references/style.md` (from their answers), `references/lessons.md` (empty, with the format header)
