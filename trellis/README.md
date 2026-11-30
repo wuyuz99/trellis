@@ -97,7 +97,7 @@ To use just the skill in Claude Code without the hooks, copy `skills/home-repo/`
 | Catch abruptly ended sessions | Not implemented | Plugin SessionEnd records pending sessions |
 | Historical transcript usage and rule extraction | Unavailable; use current conversation and repo history | Local Claude transcript parser |
 
-Codex helper calls use `--agent codex`; `usage` and `rules` then report unavailable instead of inspecting another agent's logs or treating missing measurements as zero. The Claude eval suite is not evidence of Codex behavioral performance; portable helper tests cover configuration and context commands.
+Codex helper calls use `--agent codex`; `usage` and `rules` then report unavailable instead of inspecting another agent's logs or treating missing measurements as zero. Portable helper tests cover configuration and context commands. [Four Codex CLI behavioral scenarios](../home-repo-workspace/iteration-6-codex/benchmark.md) passed on Windows: start day, end session, review, and in-place adoption. These were single runs with repository-scoped skills and synthetic data; global setup and cross-project startup were not exercised. The Claude eval suite is separate evidence.
 
 ## Privacy: what it reads and writes
 
