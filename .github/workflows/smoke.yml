@@ -29,3 +29,5 @@ jobs:
       - name: Smoke test (script commands and both hooks)
         shell: bash
         run: bash trellis/tests/smoke.sh
+      - name: Portable skill installation and Codex commands
+        run: python -m unittest discover -s trellis/tests -p "test_*.py" -v

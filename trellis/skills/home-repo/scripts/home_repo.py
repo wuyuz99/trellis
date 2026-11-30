@@ -18,6 +18,9 @@ Usage:
   home_repo.py rules [DAYS]           standing rules the user stated in recent sessions (default 14 days): capture candidates
   home_repo.py hook-session-start     (hook) print a short context note for a new session
   home_repo.py hook-session-end       (hook) record an unjournaled session in meta/pending.md
+  home_repo.py context                print task pointers and lessons without hook input
+
+Append --agent codex for Codex routines (transcript metrics are unavailable).
 """
 from __future__ import annotations
 
@@ -32,7 +35,9 @@ import zlib
 from pathlib import Path
 
 CLAUDE_MD_BUDGET = 40
-CONFIG = Path.home() / ".claude" / "home-repo.json"
+CONFIG = Path.home() / ".config" / "trellis" / "home-repo.json"
+LEGACY_CONFIG = Path.home() / ".claude" / "home-repo.json"
+AGENT = "claude"
 
 SECRET_PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "private key"),
@@ -49,18 +54,20 @@ SECRET_PATTERNS = [
 
 def locate() -> Path | None:
     explicit = []  # (where the setting came from, path)
-    env, has_config = os.environ.get("HOME_REPO"), CONFIG.is_file()
+    config = CONFIG if CONFIG.is_file() else LEGACY_CONFIG
+    env, has_config = os.environ.get("HOME_REPO"), config.is_file()
     configured = bool(env) or has_config
     if env:
         explicit.append(("$HOME_REPO", Path(env).expanduser()))
-    if has_config:
+    elif has_config:
         try:
-            explicit.append((str(CONFIG), Path(json.loads(CONFIG.read_text(encoding="utf-8"))["path"]).expanduser()))
+            explicit.append((str(config), Path(json.loads(config.read_text(encoding="utf-8"))["path"]).expanduser()))
         except (ValueError, KeyError, OSError, TypeError):
-            print(f"home-repo: cannot read {CONFIG}", file=sys.stderr)
+            print(f"home-repo: cannot read {config}", file=sys.stderr)
+            return None
     candidates = [p for _, p in explicit]
     cwd = Path.cwd()
-    if (cwd / "tasks" / "active.md").is_file():
+    if not configured and (cwd / "tasks" / "active.md").is_file():
         candidates.append(cwd)  # running inside a home repo
     if not configured:
         # default locations only when nothing is configured: a configured repo that isn't valid
@@ -122,7 +129,7 @@ def count_lines(text: str) -> int:
 def require_repo() -> Path:
     repo = locate()
     if not repo:
-        print("home repo not found (set HOME_REPO or ~/.claude/home-repo.json)", file=sys.stderr)
+        print("home repo not found (set HOME_REPO or ~/.config/trellis/home-repo.json)", file=sys.stderr)
         sys.exit(1)
     return repo
 
@@ -401,7 +408,7 @@ READ_TOOLS = {"Read", "Grep", "Glob", "NotebookRead"}
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 SHELL_TOOLS = {"Bash", "PowerShell"}
 # Repo-relative files named in a shell command, and signs that the command writes rather than reads.
-SHELL_FILE = re.compile(r"(?<![\w.-])((?:tasks|journal|references|meta)/[\w./-]+?\.md|CLAUDE\.md|inbox\.md|GUIDE\.md)\b")
+SHELL_FILE = re.compile(r"(?<![\w.-])((?:tasks|journal|references|meta)/[\w./-]+?\.md|CLAUDE\.md|AGENTS\.md|inbox\.md|GUIDE\.md)\b")
 JOURNAL_FILE = re.compile(r"journal/(\d{4}-\d{2}-\d{2})\.md")
 TIMESTAMP = re.compile(r'"timestamp"\s*:\s*"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})[^"]*?(Z|[+-]\d{2}:\d{2})?"')
 SHELL_WRITE = re.compile(r"(?<![<2&])>{1,2}(?!&)|\btee\b|\bsed\s+-i|\b(?:mv|rm|cp)\s|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item")
@@ -466,6 +473,9 @@ def lesson_changes(log: str) -> tuple[int, int, int, int]:
 
 
 def cmd_usage(args: list[str]) -> int:
+    if AGENT == "codex":
+        print("Codex transcript usage metrics unavailable; do not infer unread files from missing data.")
+        return 0
     repo = require_repo()
     days = int(args[0]) if args and args[0].isdigit() else 30
     since = dt.datetime.now().timestamp() - days * 86400
@@ -520,6 +530,7 @@ def cmd_usage(args: list[str]) -> int:
                         reads.setdefault(rel, set()).add(t.stem)
         sessions_touching += touched
 
+    print("coverage: local Claude Code transcripts only; Codex and other agents are not measured.")
     print(f"window: last {days} days; transcripts scanned: {sessions_total}; touching home repo: {sessions_touching}")
     files = sorted({*reads, *writes}, key=lambda f: (-len(reads.get(f, ())), f))
     print(f"{'file':55} {'read in N sessions':>18} {'writes':>7}")
@@ -530,7 +541,7 @@ def cmd_usage(args: list[str]) -> int:
                if ".git" not in p.parts and "archive" not in p.parts]
     never = [f for f in tracked if f not in reads]
     if never:
-        print(f"never read in window ({len(never)}): " + ", ".join(sorted(never)))
+        print(f"no observed read in Claude transcripts ({len(never)}): " + ", ".join(sorted(never)))
 
     log = git(repo, "log", f"--since={days}.days", "-p", "--format=", "--", "references/lessons.md")
     new, reinforced, promoted, demoted = lesson_changes(log)
@@ -574,10 +585,18 @@ def _hook_input() -> dict:
 
 
 def cmd_hook_session_start() -> int:
+    return print_context(_hook_input())
+
+
+def cmd_context() -> int:
+    """Read-only startup context for hosts without the Claude hook protocol."""
+    return print_context({"session_id": dt.date.today().isoformat()})
+
+
+def print_context(data: dict) -> int:
     repo = locate()
     if not repo:
         return 0
-    data = _hook_input()
     cwd = Path(data.get("cwd") or os.getcwd())
     lines = [f"[home-repo] Personal context repo: {repo}. Use the home-repo skill for day/session/task routines."]
 
@@ -835,6 +854,9 @@ def cmd_wiki_status(args: list[str]) -> int:
 
 def cmd_rules(args: list[str]) -> int:
     """Standing rules the user stated in recent sessions: candidates to capture, not facts."""
+    if AGENT == "codex":
+        print("Codex transcript rule extraction unavailable; use rules stated in the current conversation.")
+        return 0
     days = int(args[0]) if args and args[0].isdigit() else 14
     since = dt.datetime.now().timestamp() - days * 86400
     projects = Path.home() / ".claude" / "projects"
@@ -869,6 +891,7 @@ def cmd_rules(args: list[str]) -> int:
 
 
 COMMANDS = {
+    "context": cmd_context,
     "locate": cmd_locate,
     "now": cmd_now,
     "status": cmd_status,
@@ -877,6 +900,13 @@ COMMANDS = {
 }
 
 if __name__ == "__main__":
+    if "--agent" in sys.argv:
+        i = sys.argv.index("--agent")
+        if i + 1 >= len(sys.argv) or sys.argv[i + 1] not in ("claude", "codex"):
+            print("--agent requires claude or codex", file=sys.stderr)
+            sys.exit(64)
+        AGENT = sys.argv[i + 1]
+        del sys.argv[i:i + 2]
     # Windows pipes default to the ANSI code page (cp1252), which can't print non-ASCII file names
     # or "·"/"—"; check-commit then crashed instead of reporting. Always write UTF-8.
     for stream in (sys.stdout, sys.stderr):

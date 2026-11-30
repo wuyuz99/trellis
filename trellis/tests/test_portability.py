@@ -1,0 +1,114 @@
+"""Exercise installed skill commands with an isolated home, without either agent."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+class PortabilityTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        # Match locate's canonical paths (macOS temp directories may use /var aliases).
+        self.home = Path(self.temp.name).resolve()
+        self.repo = self.home / "personal context"
+        (self.repo / "tasks").mkdir(parents=True)
+        (self.repo / "references").mkdir()
+        (self.repo / "AGENTS.md").write_text("# Personal context\n- knowledge: wiki\n", encoding="utf-8")
+        (self.repo / "wiki/sources").mkdir(parents=True)
+        (self.repo / "wiki/index.md").write_text("# Wiki\n", encoding="utf-8")
+        (self.repo / "tasks/active.md").write_text("- test-task\n", encoding="utf-8")
+        (self.repo / "tasks/test-task.md").write_text("# test-task\n## Next\nKeep going\n", encoding="utf-8")
+        (self.repo / "references/lessons.md").write_text(
+            "- Check the staged diff. (repo: *; seen: 3; last: 2026-11-29; from: test-task)\n",
+            encoding="utf-8")
+        self.cwd = self.home / "work/test-task"
+        self.cwd.mkdir(parents=True)
+        self.skill = self.home / ".agents/skills/home-repo"
+        shutil.copytree(Path(__file__).resolve().parents[1] / "skills/home-repo", self.skill)
+        self.env = {k: v for k, v in os.environ.items() if k not in ("HOME_REPO", "CODEX_HOME")}
+        self.env.update(HOME=str(self.home), USERPROFILE=str(self.home))
+
+    def config(self, relative, path):
+        p = self.home / relative
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"path": str(path)}), encoding="utf-8")
+
+    def run_helper(self, *args):
+        return subprocess.run([sys.executable, str(self.skill / "scripts/home_repo.py"), *args],
+                              cwd=self.cwd, env=self.env, input="", text=True,
+                              encoding="utf-8", capture_output=True, timeout=15)
+
+    def test_codex_install_and_context_without_claude_files(self):
+        self.config(".config/trellis/home-repo.json", self.repo)
+        for command in ("locate", "status", "lessons", "wiki-status", "context"):
+            result = self.run_helper(command, "--agent", "codex")
+            self.assertEqual(result.returncode, 0, (command, result.stdout, result.stderr))
+        result = self.run_helper("context", "--agent", "codex")
+        self.assertIn("tasks/test-task.md", result.stdout)
+        self.assertIn("Check the staged diff", result.stdout)
+        self.assertFalse((self.home / ".claude").exists())
+
+    def test_shared_config_wins_and_legacy_remains_supported(self):
+        self.config(".claude/home-repo.json", self.repo)
+        self.assertEqual(self.run_helper("locate").stdout.strip(), str(self.repo.resolve()))
+        other = self.home / "other"
+        other.mkdir()
+        (other / "AGENTS.md").write_text("# Other\n", encoding="utf-8")
+        self.config(".config/trellis/home-repo.json", other)
+        self.assertEqual(self.run_helper("locate").stdout.strip(), str(other.resolve()))
+        self.env["HOME_REPO"] = str(self.repo)
+        self.assertEqual(self.run_helper("locate").stdout.strip(), str(self.repo.resolve()))
+
+    def test_invalid_shared_config_does_not_select_legacy_repo(self):
+        self.config(".claude/home-repo.json", self.repo)
+        self.config(".config/trellis/home-repo.json", self.home / "missing")
+        self.assertEqual(self.run_helper("locate").returncode, 1)
+        (self.home / ".config/trellis/home-repo.json").write_text("broken", encoding="utf-8")
+        self.assertEqual(self.run_helper("locate").returncode, 1)
+
+    def test_invalid_setting_does_not_select_current_repo(self):
+        self.cwd = self.repo
+        self.config(".config/trellis/home-repo.json", self.home / "missing")
+        self.assertEqual(self.run_helper("locate").returncode, 1)
+        (self.home / ".config/trellis/home-repo.json").write_text("broken", encoding="utf-8")
+        self.assertEqual(self.run_helper("locate").returncode, 1)
+
+    def test_invalid_environment_does_not_select_configured_repo(self):
+        self.config(".config/trellis/home-repo.json", self.repo)
+        self.env["HOME_REPO"] = str(self.home / "missing")
+        self.assertEqual(self.run_helper("locate").returncode, 1)
+
+    def test_claude_usage_tracks_shell_reads_of_agents_map(self):
+        self.config(".config/trellis/home-repo.json", self.repo)
+        transcript = self.home / ".claude/projects/example/session.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Bash", "input": {
+                "command": 'cat "' + (self.repo / "AGENTS.md").as_posix() + '"'}}
+        ]}}) + "\n", encoding="utf-8")
+        result = self.run_helper("usage")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"(?m)^agents\.md\s+1\s+0$")
+        self.assertIn("Codex and other agents are not measured", result.stdout)
+        self.assertNotIn("never read in window", result.stdout)
+
+    def test_codex_metrics_are_unavailable_not_zero(self):
+        for command in ("usage", "rules"):
+            result = self.run_helper(command, "30", "--agent", "codex")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("unavailable", result.stdout)
+            self.assertNotIn("never read", result.stdout)
+            self.assertNotIn("0 candidate", result.stdout)
+
+    def test_invalid_agent_is_rejected(self):
+        for args in (("status", "--agent"), ("status", "--agent", "unknown")):
+            self.assertEqual(self.run_helper(*args).returncode, 64)
+
+
+if __name__ == "__main__":
+    unittest.main()

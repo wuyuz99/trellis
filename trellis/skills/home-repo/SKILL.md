@@ -1,6 +1,7 @@
 ---
 name: home-repo
-description: Run the user's personal context repo ("home repo"): a git-tracked markdown folder of their tasks, decisions, lessons, journal and working style. Use it when the user starts or ends a day or session ("what's on today?", "end of session", "end the day"); starts, resumes, parks, hands off or closes a piece of work ("new task to…", "where was I on X", "give me a prompt for that task", "clean this task up", "close merged tasks"); wants their task list or notes tidied; wants something kept across projects ("save this to home-repo", "add this to global mem"); wants a second brain set up; or works with their own knowledge wiki ("ingest this into my wiki", "ask my wiki", "lint my notes"). Natural phrasings are the normal case, even without the words "home repo". Not for: code or PR review, commits or issues in project repos, the agent's own todo list, /init, or facts about only the current directory (auto-memory).
+description: >-
+  Run the user's personal context repo ("home repo"): a git-tracked markdown folder of their tasks, decisions, lessons, journal and working style. Use it when the user starts or ends a day or session ("what's on today?", "end of session", "end the day"); starts, resumes, parks, hands off or closes a piece of work ("new task to…", "where was I on X", "give me a prompt for that task", "clean this task up", "close merged tasks"); wants their task list or notes tidied; wants something kept across projects ("save this to home-repo", "add this to global mem"); wants a second brain set up; or works with their own knowledge wiki ("ingest this into my wiki", "ask my wiki", "lint my notes"). Natural phrasings are the normal case, even without the words "home repo". Not for: code or PR review, commits or issues in project repos, the agent's own todo list, /init, or facts about only the current directory (auto-memory).
 ---
 
 # Home repo
@@ -13,15 +14,19 @@ Evidence from real use shaped this design:
 - Users phrase things in many ways. Map what they say to the nearest routine by intent.
 - Most failures were skipped steps (a missed cleanup, a commit that emptied a file, a guessed timestamp), not bad judgment. So the routines are checklists, and the helper script does the mechanical checks.
 
+## Host integration
+
+Read `references/hosts.md` for the current agent before setup, rule placement, review or reporting. In Codex, append `--agent codex` to helper commands. When this skill first runs without a Trellis startup note, run `home_repo.py context` from the project directory and read the matching task and relevant lessons.
+
 ## 1. Find the repo
 
-Run `python3 <skill-dir>/scripts/home_repo.py locate` (use `python` or `py` where `python3` isn't available, e.g. Windows; "`home_repo.py <cmd>`" below means this invocation). It checks `$HOME_REPO`, then `~/.claude/home-repo.json`, then the current directory (if it has `tasks/active.md`), then `~/home-repo` and `~/projects/home-repo` (the defaults are tried only when neither `$HOME_REPO` nor the config file is set; a configured path without a map is reported, not skipped). If nothing is found and the user wants one set up, follow `routines/init.md`. Read the repo's own `CLAUDE.md` before doing anything else; it's the map, and the owner's conventions there take precedence over the defaults in this skill. Some repos keep the map in `AGENTS.md` instead (the "Home Repo" pattern, or an owner who also uses other agents), sometimes with a `CLAUDE.md` that only imports it. `CLAUDE.md` in this skill means whichever file is the map.
+Run `python3 <skill-dir>/scripts/home_repo.py locate` (use `python` or `py` where `python3` isn't available, e.g. Windows; "`home_repo.py <cmd>`" below means this invocation). It checks `$HOME_REPO`, then `~/.config/trellis/home-repo.json` (legacy `~/.claude/home-repo.json` only when the shared config is absent), then the current directory (if it has `tasks/active.md`), then `~/home-repo` and `~/projects/home-repo` (the defaults are tried only when neither `$HOME_REPO` nor the config file is set; a configured path without a map is reported, not skipped). If nothing is found and the user wants one set up, follow `routines/init.md`. Read the repo's own `CLAUDE.md` before doing anything else; it's the map, and the owner's conventions there take precedence over the defaults in this skill. Some repos keep the map in `AGENTS.md` instead (the "Home Repo" pattern, or an owner who also uses other agents), sometimes with a `CLAUDE.md` that only imports it. `CLAUDE.md` in existing routines means whichever file is the map, including `AGENTS.md`; it is not an instruction to create a Claude file. New repos use `AGENTS.md`.
 
 ## 2. Layout and when to read each part
 
 ```
 <home-repo>/
-├── CLAUDE.md            map + owner profile, ≤40 lines   → always read first (or AGENTS.md)
+├── AGENTS.md            map + owner profile, ≤40 lines   → always read first (existing CLAUDE.md also supported)
 ├── skills/              optional: the owner's own skills (Home Repo pattern) → where promoted skills go
 ├── tasks/
 │   ├── active.md        current priorities                → start of day, new task
@@ -96,7 +101,7 @@ The task backend (a worktree manager, plain git branches, or none) changes a few
 
 ## 5. How knowledge builds up
 
-Lessons carry their history (`repo; seen; last; from`), get **reinforced** rather than duplicated, are **recalled** automatically for the current repo at session start, and are **promoted** into rules, checks or skills once they've proven themselves (`seen ≥ 3` or `cost: high`, with the user's approval), and prose rules are **demoted** (deleted or moved out of always-loaded files) once they stop being needed. Read `references/knowledge.md` whenever you add, reinforce or review a lesson.
+Lessons carry their history (`repo; seen; last; from`), get **reinforced** rather than duplicated, are **recalled** for the current repo through startup hooks or the `context` command, and are **promoted** into rules, checks or skills once they've proven themselves (`seen ≥ 3` or `cost: high`, with the user's approval), and prose rules are **demoted** (deleted or moved out of always-loaded files) once they stop being needed. Read `references/knowledge.md` whenever you add, reinforce or review a lesson.
 
 ## 6. Templates
 

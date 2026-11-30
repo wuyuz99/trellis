@@ -1,19 +1,19 @@
-# Trellis (v0.1.3)
+# Trellis
 
 *Your agent's lessons grow into rules, and get pruned when they stop paying off.*
 
 > **Status: early.** Designed from one person's real usage on two machines (three de-identified usage reports, the latest after a few days of daily use with the hooks), with a smoke test run in CI on Linux, macOS and Windows and an eval suite last run on 0.1.2. Expect routines to change as more usage data comes in, and if you use it, [your own report](#help-shape-it) is the most useful thing you can send.
 
-Trellis is a Claude Code plugin. It provides the **home-repo** skill, which manages your home repo (a **personal context repo**): a git-tracked folder of markdown that holds your tasks, decisions, lessons, journal and working style, so every agent session starts with the right context and nothing has to be explained twice.
+Trellis is a portable skill for Codex and Claude Code, with optional Claude Code plugin integration. It provides the **home-repo** skill, which manages your home repo (a **personal context repo**): a git-tracked folder of markdown that holds your tasks, decisions, lessons, journal and working style, so every agent session starts with the right context and nothing has to be explained twice.
 
 It implements the [Home Repo pattern](https://aihero.dev/the-home-repo-pattern): one repo for your personal context, separate from your code repos. Most tools in this space help you *create* that folder or *capture* into it. Trellis focuses on keeping it useful: tasks carry context between sessions, lessons are promoted when they recur and pruned when they don't, and the routines do the upkeep so you don't have to.
 
 It's built around how the pattern was actually used, not how it was first imagined:
 - **The task is the unit.** Starting and closing work is when context gets written and passed on.
 - **Side effects, not discipline.** Journal entries, lessons and system notes get written by the routines you already run, so you don't need to remember capture phrases.
-- **Progressive disclosure.** Only the skill's description is always loaded; each routine's checklist loads when needed, and the repo's own `CLAUDE.md` is a ≤40-line map.
+- **Progressive disclosure.** Only the skill's description is always loaded; each routine's checklist loads when needed, and the repo's own map (`AGENTS.md` or `CLAUDE.md`) stays under 40 lines.
 - **Checklists and scripts where steps get skipped.** Closing and committing are where things broke in practice.
-- **Knowledge that proves itself, and gets removed when it doesn't.** Lessons record where they came from, how often they've mattered and what they cost. They get reinforced instead of duplicated, recalled automatically for the repo you're in, promoted into rules, checks or skills once they've recurred, and demoted out of always-loaded files once they stop being needed. Health is measured by what gets *read*, not written.
+- **Knowledge that proves itself, and gets removed when it doesn't.** Lessons record where they came from, how often they've mattered and what they cost. They get reinforced instead of duplicated, recalled for the repo you're in through hooks or the context command, promoted into rules, checks or skills once they've recurred, and demoted out of always-loaded files once they stop being needed. Health is measured by what gets *read*, not written.
 
 ## What's inside
 
@@ -29,7 +29,7 @@ trellis/
     ├── routines/                    one checklist per routine (loaded on demand)
     │   init · start-day · new-task · park-task · handoff · close-task
     │   end-session · review · capture · commit · system-report
-    ├── templates/                   CLAUDE.md, task, archive, lists, pattern-log
+    ├── templates/                   AGENTS.md, task, archive, lists, pattern-log
     ├── references/backends.md       worktree tool / git branches / none
     ├── references/knowledge.md      lesson format, reinforce, recall, promotion path
     ├── references/wiki.md           your knowledge (LLM-Wiki) folder: ingest / query / lint routing
@@ -37,9 +37,40 @@ trellis/
                                      · wiki-status · hooks
 ```
 
-Requires `git`, `bash` (Git Bash on Windows) and Python 3.9+ on PATH as `python3`, `python` or `py`. `gh` is optional, for PR lookups.
+Core routines require `git` and Python 3.9+ on PATH as `python3`, `python` or `py`. The Claude hook launcher and smoke suite also require `bash` (Git Bash on Windows). `gh` is optional, for PR lookups.
 
 ## Install
+
+### Codex
+
+Copy the whole skill folder, including scripts and references, from this checkout into the user skill directory. From the repository root:
+
+```bash
+mkdir -p ~/.agents/skills
+cp -R trellis/skills/home-repo ~/.agents/skills/home-repo
+```
+
+PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME/.agents/skills" | Out-Null
+Copy-Item -Recurse trellis/skills/home-repo "$HOME/.agents/skills/home-repo"
+```
+
+These commands are for a first installation; if the destination exists, update that installation deliberately instead of nesting another copy inside it. Codex supports a symlink to the source folder as an alternative. See [Codex skill discovery](https://developers.openai.com/codex/skills).
+
+Ask `$home-repo` to "set up my home repo" or "adopt my home repo". Setup creates an `AGENTS.md` map, records the shared location, and adds a pointer to the active global Codex instructions (`~/.codex/AGENTS.md`, honoring `CODEX_HOME` and `AGENTS.override.md`). Start a fresh session after changing global instructions. See [Codex instruction discovery](https://developers.openai.com/codex/guides/agents-md).
+
+For a quick read-only check after setup:
+
+```bash
+python3 ~/.agents/skills/home-repo/scripts/home_repo.py status --agent codex
+python3 ~/.agents/skills/home-repo/scripts/home_repo.py context --agent codex
+```
+
+Use `python` or `py` on Windows if needed. `context` supplies task pointers and lessons from the current project directory. Setup puts this command in the global pointer; the skill also runs it on first use if no startup note is present. Filesystem access still follows the host's permissions.
+
+### Claude Code
 
 ```
 /plugin marketplace add wuyuz99/trellis
@@ -50,15 +81,29 @@ Or try it for one session without installing: clone the repo and run `claude --p
 
 Then, in any session: "set up my home repo" (or "adopt my home repo" if you have one), and afterwards "what's on today?", "new task to …", "close this task".
 
-If you already have a home repo, the skill **adopts** it. That includes Home Repo–pattern repos that keep their map in `AGENTS.md` and their skills in `skills/`, and Obsidian vaults. Your repo's `CLAUDE.md` conventions take precedence over the skill's defaults, so set `HOME_REPO=/path/to/it` or write `~/.claude/home-repo.json` as `{"path": "..."}`.
+If you already have a home repo, the skill **adopts** it. That includes Home Repo–pattern repos that keep their map in `AGENTS.md` and their skills in `skills/`, and Obsidian vaults. Your repo's map (`AGENTS.md` or `CLAUDE.md`) conventions take precedence over the skill's defaults, so set `HOME_REPO=/path/to/it` or write `~/.config/trellis/home-repo.json` as `{"path": "..."}`.
 
-To use just the skill without the hooks, copy `skills/home-repo/` to `~/.claude/skills/home-repo/`.
+The shared config takes precedence over the legacy `~/.claude/home-repo.json`, which remains supported when the shared config is absent. New maps use `AGENTS.md`; Claude setup adds a `CLAUDE.md` import when needed.
+
+To use just the skill in Claude Code without the hooks, copy `skills/home-repo/` to `~/.claude/skills/home-repo/`.
+
+### Feature support
+
+| Feature | Codex | Claude Code |
+|---|---|---|
+| Setup/adoption, tasks, handoff, journal, lessons, wiki, commit guard | Shared skill | Shared skill |
+| Task pointers and lesson recall | `context` via global instructions or first skill use | Automatic with plugin; `context` with skill-only install |
+| Journal at end of work | End-session or close-task routine | Same routines |
+| Catch abruptly ended sessions | Not implemented | Plugin SessionEnd records pending sessions |
+| Historical transcript usage and rule extraction | Unavailable; use current conversation and repo history | Local Claude transcript parser |
+
+Codex helper calls use `--agent codex`; `usage` and `rules` then report unavailable instead of inspecting another agent's logs or treating missing measurements as zero. Portable helper tests cover configuration and context commands. [Four Codex CLI behavioral scenarios](../home-repo-workspace/iteration-6-codex/benchmark.md) passed on Windows: start day, end session, review, and in-place adoption. These were single runs with repository-scoped skills and synthetic data; global setup and cross-project startup were not exercised. The Claude eval suite is separate evidence.
 
 ## Privacy: what it reads and writes
 
 Everything stays on your machine. Neither the script nor the hooks make network calls.
-- **Reads:** your home repo, `~/.claude/home-repo.json`, and, for the `usage` and `rules` commands and the system report, Claude Code's local session transcripts (`~/.claude/projects/**/*.jsonl`), to count file reads and find rules you stated.
-- **Writes:** only inside your home repo. The SessionEnd hook appends a line (time, working directory, transcript path) to `meta/pending.md`. The SessionStart hook writes nothing; it prints a short note into the new session.
+- **Reads:** your home repo, `~/.config/trellis/home-repo.json` (or the legacy `~/.claude/home-repo.json`), and, for Claude-mode `usage` and `rules` commands and the system report, Claude Code's local session transcripts (`~/.claude/projects/**/*.jsonl`), to count file reads and find rules you stated.
+- **Writes:** routine content stays in your home repo; setup also writes the location config and the current host's global instruction pointer. The optional Claude SessionEnd hook appends a line (time, working directory, transcript path) to `meta/pending.md`. The SessionStart hook writes nothing; it prints a short note into the new session.
 - **Git:** routines commit to the home repo only through the commit routine, which checks for emptied files and secret patterns. They push only if your repo's `CLAUDE.md` allows it. Create its remote as **private**.
 - **Never stored by design:** secrets, credentials, hostnames/IPs, customer data, and status that can be looked up (PR, ticket, CI).
 - The system report shares only an allowlist (counts, file-structure names, trigger words), and you review it before it leaves the repo.
