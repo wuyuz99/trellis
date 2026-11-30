@@ -32,7 +32,7 @@ Content of journals, tasks or references; project, client, employer or people na
 ## Process
 - Start with `home_repo.py usage 30`: reads vs. writes per file and lesson new/reinforced/promoted/demoted counts. Report it with generic labels for non-system files. **The health metric is reads, not writes**: what fraction of what was saved got read again, and how many recalled lessons were reinforced. Writes alone only show that the system is busy.
 - Counts from shell commands are heuristic (a command that mentions the repo path is attributed to the files it names), so present them as approximate. Path aliases/symlinks and relative paths can miss reads; missing counts are not proof of non-use.
-- Claude Code only: read session logs (`~/.claude/projects/**/*.jsonl`) to count and classify. Never copy from them. Codex: append `--agent codex` to helper commands; historical transcript metrics and automatic pending-session coverage are unavailable. Report them as unavailable, not zero, and use repo files, git history and the current conversation for the remaining sections.
+- Claude Code only: read session logs (`~/.claude/projects/**/*.jsonl`) to count and classify. Never copy from them. Other agents: append the host's `--agent` value to helper commands; historical transcript metrics and automatic pending-session coverage are unavailable. Report them as unavailable, not zero, and use repo files, git history and the current conversation for the remaining sections.
 - Before showing the report, check every line against the allowlist, then say how many lines were removed or rewritten.
 - Show the full report and wait for approval. The user may ask for more removals.
 - If a previous report exists, add a short "Changes since <date>" section comparing the numbers.

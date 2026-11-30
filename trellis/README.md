@@ -2,9 +2,9 @@
 
 *Your agent's lessons grow into rules, and get pruned when they stop paying off.*
 
-> **Status: early.** Designed from one person's real usage on two machines (three de-identified usage reports, the latest after a few days of daily use with the hooks), with a smoke test run in CI on Linux, macOS and Windows and an eval suite last run on 0.1.2. Expect routines to change as more usage data comes in, and if you use it, [your own report](#help-shape-it) is the most useful thing you can send.
+> **Status: early.** Designed from one person's real usage on two machines (three de-identified usage reports, the latest after a few days of daily use with the hooks), with a smoke test run in CI on Linux, macOS and Windows and an eval suite last run on 0.1.4 (93% with the skill vs 74% without). Expect routines to change as more usage data comes in, and if you use it, [your own report](#help-shape-it) is the most useful thing you can send.
 
-Trellis is a portable skill for Codex and Claude Code, with optional Claude Code plugin integration. It provides the **home-repo** skill, which manages your home repo (a **personal context repo**): a git-tracked folder of markdown that holds your tasks, decisions, lessons, journal and working style, so every agent session starts with the right context and nothing has to be explained twice.
+Trellis is a portable skill for Claude Code, Codex, Gemini CLI and other agents that read `SKILL.md` skills, with optional Claude Code plugin integration. It provides the **home-repo** skill, which manages your home repo (a **personal context repo**): a git-tracked folder of markdown that holds your tasks, decisions, lessons, journal and working style, so every agent session starts with the right context and nothing has to be explained twice.
 
 It implements the [Home Repo pattern](https://aihero.dev/the-home-repo-pattern): one repo for your personal context, separate from your code repos. Most tools in this space help you *create* that folder or *capture* into it. Trellis focuses on keeping it useful: tasks carry context between sessions, lessons are promoted when they recur and pruned when they don't, and the routines do the upkeep so you don't have to.
 
@@ -33,13 +33,32 @@ trellis/
     ├── references/backends.md       worktree tool / git branches / none
     ├── references/knowledge.md      lesson format, reinforce, recall, promotion path
     ├── references/wiki.md           your knowledge (LLM-Wiki) folder: ingest / query / lint routing
-    └── scripts/home_repo.py         locate · now · status · check-commit · lessons · usage · journal-expire · rules
-                                     · wiki-status · hooks
+    └── scripts/home_repo.py         doctor · locate · now · status · context · check-commit · lessons · usage
+                                     · journal-expire · rules · wiki-status · hooks
 ```
 
 Core routines require `git` and Python 3.9+ on PATH as `python3`, `python` or `py`. The Claude hook launcher and smoke suite also require `bash` (Git Bash on Windows). `gh` is optional, for PR lookups.
 
 ## Install
+
+To have an agent install it for you, paste the prompt in the [top-level README](../README.md#install-with-your-agent).
+
+### Claude Code
+
+```
+/plugin marketplace add wuyuz99/trellis
+/plugin install trellis@trellis
+```
+
+Or try it for one session without installing: clone the repo and run `claude --plugin-dir /path/to/trellis`.
+
+Then, in any session: "set up my home repo" (or "adopt my home repo" if you have one), and afterwards "what's on today?", "new task to …", "close this task".
+
+If you already have a home repo, the skill **adopts** it. That includes Home Repo–pattern repos that keep their map in `AGENTS.md` and their skills in `skills/`, and Obsidian vaults. Your repo's map (`AGENTS.md` or `CLAUDE.md`) conventions take precedence over the skill's defaults, so set `HOME_REPO=/path/to/it` or write `~/.config/trellis/home-repo.json` as `{"path": "..."}`.
+
+The shared config takes precedence over the legacy `~/.claude/home-repo.json`, which remains supported when the shared config is absent. New maps use `AGENTS.md`; Claude setup adds a `CLAUDE.md` import when needed.
+
+To use just the skill in Claude Code without the hooks, copy `skills/home-repo/` to `~/.claude/skills/home-repo/`.
 
 ### Codex
 
@@ -61,43 +80,54 @@ These commands are for a first installation; if the destination exists, update t
 
 Ask `$home-repo` to "set up my home repo" or "adopt my home repo". Setup creates an `AGENTS.md` map, records the shared location, and adds a pointer to the active global Codex instructions (`~/.codex/AGENTS.md`, honoring `CODEX_HOME` and `AGENTS.override.md`). Start a fresh session after changing global instructions. See [Codex instruction discovery](https://developers.openai.com/codex/guides/agents-md).
 
-For a quick read-only check after setup:
+For a quick read-only check (`doctor` checks the installation itself; `status` and `context` need a home repo):
 
 ```bash
+python3 ~/.agents/skills/home-repo/scripts/home_repo.py doctor --agent codex
 python3 ~/.agents/skills/home-repo/scripts/home_repo.py status --agent codex
 python3 ~/.agents/skills/home-repo/scripts/home_repo.py context --agent codex
 ```
 
 Use `python` or `py` on Windows if needed. `context` supplies task pointers and lessons from the current project directory. Setup puts this command in the global pointer; the skill also runs it on first use if no startup note is present. Filesystem access still follows the host's permissions.
 
-### Claude Code
+### Gemini CLI
 
-```
-/plugin marketplace add wuyuz99/trellis
-/plugin install trellis@trellis
-```
+Gemini CLI also reads skills from `~/.agents/skills/`, so the Codex copy above works for both; to install for Gemini only, copy the folder to `~/.gemini/skills/home-repo/` instead (or run `gemini skills link trellis/skills/home-repo`). Skills are experimental in Gemini CLI and may need enabling in its settings; `/skills` should list `home-repo`. See [Gemini CLI skills](https://geminicli.com/docs/cli/skills/).
 
-Or try it for one session without installing: clone the repo and run `claude --plugin-dir /path/to/trellis`.
+Ask it to "set up my home repo" or "adopt my home repo". Setup adds the pointer, with the `context --agent gemini` startup command, to `~/.gemini/GEMINI.md`, touching only its own "Home repo" section. Check with `python3 ~/.agents/skills/home-repo/scripts/home_repo.py context --agent gemini`.
 
-Then, in any session: "set up my home repo" (or "adopt my home repo" if you have one), and afterwards "what's on today?", "new task to …", "close this task".
+### Other agents
 
-If you already have a home repo, the skill **adopts** it. That includes Home Repo–pattern repos that keep their map in `AGENTS.md` and their skills in `skills/`, and Obsidian vaults. Your repo's map (`AGENTS.md` or `CLAUDE.md`) conventions take precedence over the skill's defaults, so set `HOME_REPO=/path/to/it` or write `~/.config/trellis/home-repo.json` as `{"path": "..."}`.
-
-The shared config takes precedence over the legacy `~/.claude/home-repo.json`, which remains supported when the shared config is absent. New maps use `AGENTS.md`; Claude setup adds a `CLAUDE.md` import when needed.
-
-To use just the skill in Claude Code without the hooks, copy `skills/home-repo/` to `~/.claude/skills/home-repo/`.
+Any agent that can run Python and read markdown can use the skill. Copy the folder to the agent's skill directory if it reads `SKILL.md` skills; otherwise keep it anywhere and point the agent's global instructions at its `SKILL.md`. Use `--agent other` for helper calls. Setup asks where the agent's global instructions live rather than guessing. Hosts and their paths are listed in `skills/home-repo/references/hosts.md`; a new agent gets its own column there (and its own `--agent` value) once someone uses it.
 
 ### Feature support
 
-| Feature | Codex | Claude Code |
+| Feature | Claude Code | Codex, Gemini CLI, other agents |
 |---|---|---|
 | Setup/adoption, tasks, handoff, journal, lessons, wiki, commit guard | Shared skill | Shared skill |
-| Task pointers and lesson recall | `context` via global instructions or first skill use | Automatic with plugin; `context` with skill-only install |
+| Task pointers and lesson recall | Automatic with plugin; `context` with skill-only install | `context` via global instructions or first skill use |
 | Journal at end of work | End-session or close-task routine | Same routines |
-| Catch abruptly ended sessions | Not implemented | Plugin SessionEnd records pending sessions |
-| Historical transcript usage and rule extraction | Unavailable; use current conversation and repo history | Local Claude transcript parser |
+| Catch abruptly ended sessions | Plugin SessionEnd records pending sessions | Not implemented |
+| Historical transcript usage and rule extraction | Local Claude transcript parser | Unavailable; use current conversation and repo history |
 
-Codex helper calls use `--agent codex`; `usage` and `rules` then report unavailable instead of inspecting another agent's logs or treating missing measurements as zero. Portable helper tests cover configuration and context commands. [Four Codex CLI behavioral scenarios](../home-repo-workspace/iteration-6-codex/benchmark.md) passed on Windows: start day, end session, review, and in-place adoption. These were single runs with repository-scoped skills and synthetic data; global setup and cross-project startup were not exercised. The Claude eval suite is separate evidence.
+Non-Claude helper calls use `--agent codex`, `--agent gemini` or `--agent other`; `usage` and `rules` then report unavailable instead of inspecting another agent's logs or treating missing measurements as zero. Portable helper tests cover configuration and context commands. [Four Codex CLI behavioral scenarios](../home-repo-workspace/iteration-6-codex/benchmark.md) passed on Windows: start day, end session, review, and in-place adoption. These were single runs with repository-scoped skills and synthetic data; global setup and cross-project startup were not exercised. Gemini CLI and generic-agent support is covered by the helper tests only; no Gemini behavioral run yet. The Claude eval suite is separate evidence.
+
+## Using it
+
+Setup asks up to five short questions (role, current focus, how you branch, working style, what must never be stored); "use defaults" is a fine answer to any of them. After that, plain phrases are enough:
+
+| Say | What happens |
+|---|---|
+| "what's on today?" | active tasks, yesterday's journal, each task's next step |
+| "new task to …" | a task file with goal and next step (and a branch or worktree, if you use them) |
+| "where was I on X?" / "give me a prompt for X" | resume a task, or a handoff prompt for a fresh session |
+| "save this to home-repo" | a lesson, rule or reference, placed where it will be read |
+| "end of session" / "close this task" | journal entry, lessons reinforced, task archived and cleaned up |
+| "tidy up my home repo" | review: promote, demote and prune lessons, expire old journals |
+
+## Removing it
+
+Delete the installed skill folder (or `/plugin uninstall trellis@trellis`) and the "Home repo" section setup added to your global instructions. Your home repo is plain markdown in git and stays as it is.
 
 ## Privacy: what it reads and writes
 
@@ -178,6 +208,7 @@ Bugs and routines that misfired (ran when they shouldn't, or didn't run when the
 | Agent-memory stores (e.g. [agentkb](https://github.com/isaac-flath/agentkb), MCP memory servers) | Automatic capture and recall of session knowledge | They automate capture; Trellis is the curation layer (reinforce, promote, demote). Capture wasn't where things failed in practice, upkeep was |
 
 ## Changelog
+- **0.2.1**: Gemini CLI and other agents. `--agent gemini` and `--agent other` join `codex`: the same `context` startup command, and `usage`/`rules` report unavailable rather than zero. `references/hosts.md` lists Gemini CLI's paths (`~/.gemini/skills/`, `~/.gemini/GEMINI.md`) and a generic column; routines say "outside Claude Code" instead of "in Codex". New `doctor` command (read-only, any host) checks an installation: complete folder, no nested copy, Python 3.9+, git, the host's skill location and whether a home repo is configured; the README has a paste-in prompt for having an agent install the skill. Easier start: "Using it" and "Removing it" sections, Claude Code listed first, setup questions come with defaults ("use defaults" is enough), the startup pointer reuses the path `doctor` prints, and commands run before setup say how to set one up. Fixes from a fresh-agent install-and-setup test: skill-only Claude Code installs now get the `context` startup line too; `status` no longer flags freshly scaffolded one-line files as "possibly emptied" (only files that had more content in git); a new repo without a git identity is left staged with the two config commands instead of an invented author; setup defines the lessons header, `environment.md`, default hard rules and a `.gitattributes`. Tested by the helper tests, not yet by a live Gemini session.
 - **0.2.0**: Codex support. The same skill now installs in Codex (`~/.agents/skills/home-repo/`); helper commands take `--agent codex`, and `usage`/`rules` report transcript metrics as unavailable instead of zero. New read-only `context` command gives task pointers and lesson recall without the Claude hooks. New maps are `AGENTS.md` (Claude setup adds a one-line `CLAUDE.md` import); existing maps are preserved. The location config moves to `~/.config/trellis/home-repo.json`; `~/.claude/home-repo.json` still works when the new file is absent. An invalid `HOME_REPO` or config path now fails instead of falling back to the current directory. `usage` counts shell reads of `AGENTS.md` and labels its coverage as Claude-only.
 - **0.1.5**: review writes its pattern-log entry before reporting, even when decisions are still open (0.1.4's new knowledge-folder line made it wait for the user's answers, so a review the user never answered went unlogged; caught by `tidy-up-review`, 3 of 3 runs). The no-edit rule during review now applies only to the knowledge folder.
 - **0.1.4**: knowledge folders. If you keep an LLM-Wiki folder (`index.md`, `log.md`, `sources/`, its own `AGENTS.md`), adopt maps it with one `knowledge:` line instead of moving it. "Ingest this", "ask my wiki" and "lint my wiki" work from any session and follow the folder's own rules, with fixed guards: sources are never edited, ingest waits for you before writing, lint only reports, and every change is listed. New `wiki-status` (read-only: pages missing from `index.md`, broken index links, sources never ingested, last ingest/query/lint), run by review, which offers a lint when it's due. `check-commit DIR` checks a knowledge folder that has its own git repo. `system-report` adds H7 (counts only).

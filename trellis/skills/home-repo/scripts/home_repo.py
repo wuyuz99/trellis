@@ -19,8 +19,9 @@ Usage:
   home_repo.py hook-session-start     (hook) print a short context note for a new session
   home_repo.py hook-session-end       (hook) record an unjournaled session in meta/pending.md
   home_repo.py context                print task pointers and lessons without hook input
+  home_repo.py doctor                 check this skill's installation (complete, not nested, Python, git, home repo)
 
-Append --agent codex for Codex routines (transcript metrics are unavailable).
+Append --agent codex|gemini|other outside Claude Code (transcript metrics are then unavailable).
 """
 from __future__ import annotations
 
@@ -38,6 +39,8 @@ CLAUDE_MD_BUDGET = 40
 CONFIG = Path.home() / ".config" / "trellis" / "home-repo.json"
 LEGACY_CONFIG = Path.home() / ".claude" / "home-repo.json"
 AGENT = "claude"
+AGENTS = ("claude", "codex", "gemini", "other")
+AGENT_NAMES = {"codex": "Codex", "gemini": "Gemini CLI", "other": "This agent's"}
 
 SECRET_PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "private key"),
@@ -126,10 +129,14 @@ def count_lines(text: str) -> int:
     return len(text.splitlines())
 
 
+NO_REPO_HINT = ('no home repo found. To create one, ask your agent to "set up my home repo" (or "adopt my home repo");'
+                '\nto point at an existing one, set HOME_REPO or write ~/.config/trellis/home-repo.json as {"path": "..."}')
+
+
 def require_repo() -> Path:
     repo = locate()
     if not repo:
-        print("home repo not found (set HOME_REPO or ~/.config/trellis/home-repo.json)", file=sys.stderr)
+        print(NO_REPO_HINT, file=sys.stderr)
         sys.exit(1)
     return repo
 
@@ -147,6 +154,7 @@ def pending_lines(repo: Path) -> list[str]:
 def cmd_locate() -> int:
     repo = locate()
     if not repo:
+        print(NO_REPO_HINT, file=sys.stderr)
         return 1
     print(repo)
     return 0
@@ -156,6 +164,18 @@ def cmd_now() -> int:
     now = dt.datetime.now().astimezone()
     print(f"{now:%Y-%m-%d} {now:%H:%M} ({now:%a}, {now.tzname()})")
     return 0
+
+
+def had_more_content(repo: Path, rel: str, revisions: int = 20) -> bool:
+    """Did any recent commit of this file have more than one non-blank line? (A file that was always
+    one line, such as a freshly scaffolded `# Active`, wasn't emptied.) Without git, assume yes."""
+    if not is_git_repo(repo):
+        return True
+    for rev in git(repo, "log", f"-{revisions}", "--format=%H", "--", rel).split():
+        old = git(repo, "show", f"{rev}:{rel}")
+        if sum(1 for l in old.splitlines() if l.strip()) > 1:
+            return True
+    return False
 
 
 def cmd_status() -> int:
@@ -191,8 +211,10 @@ def cmd_status() -> int:
     suspicious = []
     for p in list(repo.glob("*.md")) + list((repo / "tasks").glob("*.md")) + list((repo / "references").glob("*.md")):
         non_blank = [l for l in read(p).splitlines() if l.strip()]
-        if len(non_blank) <= 1 and p.name not in ("inbox.md",):
-            suspicious.append(p.relative_to(repo).as_posix())
+        rel = p.relative_to(repo).as_posix()
+        if len(non_blank) <= 1 and p.name not in ("inbox.md",) and not (non_blank and non_blank[0].startswith("@")) \
+                and had_more_content(repo, rel):
+            suspicious.append(rel)
     if suspicious:
         print("possibly emptied files: " + ", ".join(suspicious))
     return 0
@@ -473,8 +495,8 @@ def lesson_changes(log: str) -> tuple[int, int, int, int]:
 
 
 def cmd_usage(args: list[str]) -> int:
-    if AGENT == "codex":
-        print("Codex transcript usage metrics unavailable; do not infer unread files from missing data.")
+    if AGENT != "claude":
+        print(f"{AGENT_NAMES[AGENT]} transcript usage metrics unavailable; do not infer unread files from missing data.")
         return 0
     repo = require_repo()
     days = int(args[0]) if args and args[0].isdigit() else 30
@@ -530,7 +552,7 @@ def cmd_usage(args: list[str]) -> int:
                         reads.setdefault(rel, set()).add(t.stem)
         sessions_touching += touched
 
-    print("coverage: local Claude Code transcripts only; Codex and other agents are not measured.")
+    print("coverage: local Claude Code transcripts only; other agents (Codex, Gemini CLI, ...) are not measured.")
     print(f"window: last {days} days; transcripts scanned: {sessions_total}; touching home repo: {sessions_touching}")
     files = sorted({*reads, *writes}, key=lambda f: (-len(reads.get(f, ())), f))
     print(f"{'file':55} {'read in N sessions':>18} {'writes':>7}")
@@ -590,6 +612,9 @@ def cmd_hook_session_start() -> int:
 
 def cmd_context() -> int:
     """Read-only startup context for hosts without the Claude hook protocol."""
+    if not locate():
+        print("[home-repo] No home repo yet. Ask for \"set up my home repo\" when you want one.")
+        return 0
     return print_context({"session_id": dt.date.today().isoformat()})
 
 
@@ -854,8 +879,8 @@ def cmd_wiki_status(args: list[str]) -> int:
 
 def cmd_rules(args: list[str]) -> int:
     """Standing rules the user stated in recent sessions: candidates to capture, not facts."""
-    if AGENT == "codex":
-        print("Codex transcript rule extraction unavailable; use rules stated in the current conversation.")
+    if AGENT != "claude":
+        print(f"{AGENT_NAMES[AGENT]} transcript rule extraction unavailable; use rules stated in the current conversation.")
         return 0
     days = int(args[0]) if args and args[0].isdigit() else 14
     since = dt.datetime.now().timestamp() - days * 86400
@@ -890,8 +915,79 @@ def cmd_rules(args: list[str]) -> int:
     return 0
 
 
+SKILL_DIR = Path(__file__).resolve().parents[1]
+SKILL_REF = re.compile(r"\b(?:routines|references|templates)/[\w.-]+\.md\b")
+# Files the routines name that live in the user's home repo, not in this skill folder.
+HOME_REPO_FILES = {"references/lessons.md", "references/style.md", "references/environment.md"}
+# Where each host loads user skills from (a project's own skill folder also works; that is reported, not failed).
+HOST_SKILL_DIRS = {"claude": [".claude/skills"], "codex": [".agents/skills"],
+                   "gemini": [".gemini/skills", ".agents/skills"]}
+
+
+def cmd_doctor() -> int:
+    """Read-only installation check, for any host. Exit 1 if a required piece is missing."""
+    problems, notes = [], []
+    skill_md = SKILL_DIR / "SKILL.md"
+    print(f"skill folder: {SKILL_DIR}")
+    if not skill_md.is_file():
+        problems.append("SKILL.md missing: copy the whole home-repo folder, not just the script")
+    elif not re.search(r"(?m)^name:\s*home-repo\s*$", skill_md.read_text(encoding="utf-8")):
+        problems.append("SKILL.md has no `name: home-repo` line")
+    if (SKILL_DIR / "home-repo" / "SKILL.md").is_file():
+        problems.append(f"nested copy at {SKILL_DIR / 'home-repo'}: move its contents up one level")
+    for d in ("routines", "references", "templates", "scripts"):
+        if not (SKILL_DIR / d).is_dir() or not any((SKILL_DIR / d).iterdir()):
+            problems.append(f"{d}/ missing or empty: copy the whole home-repo folder")
+    texts = [skill_md] + sorted((SKILL_DIR / "routines").glob("*.md"))
+    referenced = {m for t in texts if t.is_file()
+                  for m in SKILL_REF.findall(t.read_text(encoding="utf-8"))} - HOME_REPO_FILES
+    missing = sorted(r for r in referenced if not (SKILL_DIR / r).is_file())
+    if missing:
+        problems.append("referenced files missing: " + ", ".join(missing))
+    else:
+        print(f"ok: SKILL.md and {len(referenced)} referenced routine/reference/template files present")
+    if sys.version_info < (3, 9):
+        problems.append(f"Python {sys.version.split()[0]} is too old; 3.9+ is required")
+    else:
+        print(f"ok: Python {sys.version.split()[0]} ({sys.executable})")
+    try:
+        subprocess.run(["git", "--version"], capture_output=True, check=True)
+        print("ok: git on PATH")
+    except (OSError, subprocess.CalledProcessError):
+        problems.append("git not found on PATH")
+    home = Path.home()
+    if AGENT in HOST_SKILL_DIRS:
+        expected = [home / d for d in HOST_SKILL_DIRS[AGENT]]
+        if SKILL_DIR.parent in expected or (AGENT == "claude" and "plugins" in SKILL_DIR.parts):
+            print(f"ok: in a {AGENT} user skill location")
+        else:
+            notes.append(f"not in a {AGENT} user skill folder ({', '.join(str(e) for e in expected)}); "
+                         "fine for a project-level install, otherwise the host won't find it")
+    else:
+        notes.append("agent `other`: confirm the folder is where your agent loads skills, or that its "
+                     "global instructions point at SKILL.md")
+    repo = locate()
+    if repo:
+        print(f"ok: home repo at {repo}")
+    else:
+        notes.append("no home repo yet: ask the agent to \"set up my home repo\" (or \"adopt my home repo\")")
+    for n in notes:
+        print(f"note: {n}")
+    for p in problems:
+        print(f"FAIL: {p}")
+    if problems:
+        print("result: installation incomplete")
+    elif repo:
+        print("result: installed and set up")
+    else:
+        print("result: installed. Start a new session so the agent loads the skill, then say \"set up my home repo\""
+              + (" (Gemini CLI: skills may need enabling in settings)" if AGENT == "gemini" else ""))
+    return 1 if problems else 0
+
+
 COMMANDS = {
     "context": cmd_context,
+    "doctor": cmd_doctor,
     "locate": cmd_locate,
     "now": cmd_now,
     "status": cmd_status,
@@ -902,8 +998,8 @@ COMMANDS = {
 if __name__ == "__main__":
     if "--agent" in sys.argv:
         i = sys.argv.index("--agent")
-        if i + 1 >= len(sys.argv) or sys.argv[i + 1] not in ("claude", "codex"):
-            print("--agent requires claude or codex", file=sys.stderr)
+        if i + 1 >= len(sys.argv) or sys.argv[i + 1] not in AGENTS:
+            print("--agent requires one of: " + ", ".join(AGENTS), file=sys.stderr)
             sys.exit(64)
         AGENT = sys.argv[i + 1]
         del sys.argv[i:i + 2]
