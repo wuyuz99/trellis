@@ -114,6 +114,44 @@ check "hooks exit 0 with no home repo" \
 check "invalid HOME_REPO does not fall back to the default repo" \
   "! HOME_REPO=$T/empty $RUN locate"
 
+# knowledge (LLM-Wiki) folder: its own git repo next to the home repo, mapped from the map
+K="$T/notes/career" && mkdir -p "$K/sources" && (cd "$K" \
+  && printf '# Index\n- [Skills](skills.md)\n- `resume.md`\n- [[goals]]\n- [Old](gone.md)\n' > index.md \
+  && printf '# Log\n- 2026-09-01 ingest: posting-a.md\n- 2026-09-02 query: best fit\n- 2026-08-01 lint: first pass\n' > log.md \
+  && printf '# Skills\nFrom posting-a.md.\n' > skills.md && echo '# Resume' > resume.md && echo '# Goals' > goals.md \
+  && echo '# Stray' > stray.md && echo 'posting' > sources/posting-a.md && echo 'article' > sources/article-b.md \
+  && cp sources/article-b.md "$T/article.bak" && git init -q -b main && $G add -A && $G commit -qm wiki)
+cp "$H/CLAUDE.md" "$T/map.bak"
+printf -- '- `knowledge: %s`: my notes wiki\n' "$(native "$T/notes")" >> "$H/CLAUDE.md"
+wiki() { $RUN wiki-status "$@"; }
+check "wiki-status finds the mapped folder's wiki" "wiki | grep -q 'pages: 4   sources: 2'"
+check "wiki-status lists a page missing from index.md" "wiki | grep -q 'pages not in index.md: stray.md'"
+check "wiki-status lists a broken index link" "wiki | grep -q 'links to missing files: gone.md'"
+check "wiki-status lists a source never ingested" "out=\$(wiki) && echo \"\$out\" | grep -q 'not ingested?): sources/article-b.md' && ! echo \"\$out\" | grep -q 'posting-a.md$'"
+check "wiki-status reads last ingest/lint and flags lint due" "out=\$(wiki) && echo \"\$out\" | grep -q 'ingest 2026-09-01' && echo \"\$out\" | grep -q 'lint due'"
+check "wiki-status is read-only" "wiki >/dev/null && cmp -s $K/sources/article-b.md $T/article.bak && [ -z \"\$(git -C $K status --porcelain)\" ]"
+check "wiki-status takes an explicit folder" "wiki $(native "$K") | grep -q 'pages: 4'"
+KN=$(native "$T/notes")
+for form in "- knowledge: \`$KN\`: my wiki" "- **knowledge:** $KN" "- knowledge: $KN: my wiki" "knowledge: $KN"; do
+  cp "$T/map.bak" "$H/CLAUDE.md" && printf '%s\n' "$form" >> "$H/CLAUDE.md"
+  check "wiki-status reads the map line: ${form%%$KN*}<path>${form##*$KN}" "wiki | grep -q 'pages: 4'"
+done
+# index.md forms: [[page.md]], an external .md link, a URL-encoded name; a log title that only contains "lint"
+(cd "$K" && printf -- '- [[stray.md]]\n- [Guide](https://example.com/guide.md)\n- [My page](My%%20page.md)\n' >> index.md \
+  && echo '# Mine' > 'My page.md' && printf -- '- 2026-11-28 page: linters I use\n' >> log.md)
+check "wiki-status handles [[x.md]], URLs and encoded links" \
+  "out=\$(wiki) && ! echo \"\$out\" | grep -q 'not in index.md' && ! echo \"\$out\" | grep -qE 'guide.md|stray.md.md|My page'"
+check "wiki-status counts only real lint entries" "wiki | grep -q 'lint 2026-08-01'"
+(cd "$K" && git checkout -q -- . && rm -f 'My page.md')
+cp "$T/map.bak" "$H/CLAUDE.md"
+check "wiki-status says when no folder is mapped" "! wiki && wiki | grep -q 'no knowledge folder mapped'"
+check "check-commit DIR checks another repo" \
+  "cd $K && printf 'a\nb\nc\n' > goals.md && $G commit -qam g3 && : > goals.md && git add -A && out=\$($RUN check-commit $(native "$K")); [ \$? = 2 ] && echo \"\$out\" | grep -q 'EMPTIED: goals.md'"
+(cd "$K" && git reset -q --hard)
+check "check-commit DIR works from a subfolder of that repo" \
+  "cd $K && : > goals.md && git add -A && out=\$($RUN check-commit $(native "$K/sources")); [ \$? = 2 ] && echo \"\$out\" | grep -q 'EMPTIED: goals.md'"
+(cd "$K" && git reset -q --hard)
+
 # AGENTS.md repo via HOME_REPO
 mkdir -p "$T/agents" && (cd "$T/agents" && bash "$EV/agents-md-start-day/place-files.sh" >/dev/null 2>&1)
 check "AGENTS.md repo located via HOME_REPO" "HOME_REPO=$T/agents $RUN status | grep -q 'AGENTS.md:'"

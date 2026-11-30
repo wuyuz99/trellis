@@ -23,7 +23,7 @@ trellis/
 ├── hooks/hooks.json, run.sh         SessionStart: points at the matching task file, recalls lessons, pending journals
 │                                    SessionEnd: records sessions that ended without a journal entry
 ├── tests/smoke.sh                   script + hooks smoke test (bash tests/smoke.sh), run in CI on Linux, macOS, Windows
-├── evals/                           7 eval cases with sample repos (claude plugin eval)
+├── evals/                           10 eval cases with sample repos (claude plugin eval)
 └── skills/home-repo/
     ├── SKILL.md                     intent → routine map, layout, global rules
     ├── routines/                    one checklist per routine (loaded on demand)
@@ -32,7 +32,9 @@ trellis/
     ├── templates/                   CLAUDE.md, task, archive, lists, pattern-log
     ├── references/backends.md       worktree tool / git branches / none
     ├── references/knowledge.md      lesson format, reinforce, recall, promotion path
-    └── scripts/home_repo.py         locate · now · status · check-commit · lessons · usage · journal-expire · rules · hooks
+    ├── references/wiki.md           your knowledge (LLM-Wiki) folder: ingest / query / lint routing
+    └── scripts/home_repo.py         locate · now · status · check-commit · lessons · usage · journal-expire · rules
+                                     · wiki-status · hooks
 ```
 
 Requires `git`, `bash` (Git Bash on Windows) and Python 3.9+ on PATH as `python3`, `python` or `py`. `gh` is optional, for PR lookups.
@@ -105,6 +107,7 @@ Everything stays on your machine. Neither the script nor the hooks make network 
 | Lesson metadata (`repo; seen; last; from`) + reinforce instead of duplicate | Built-in memory can't tell a recurring lesson from a one-off; recurrence is the signal |
 | Promotion path (lesson → rule / check / skill, user-approved) | Already happened by hand: an emptied-file commit became `check-commit`, a skipped step became the close checklist |
 | Lesson recall in the SessionStart hook | Makes relevant lessons show up without the agent having to know to search |
+| Knowledge folder (LLM Wiki): map in place, route ingest / query / lint, `wiki-status` in review | People arrive with Karpathy-style wikis (e.g. from courses) that only work in sessions started inside them, and lint only when remembered. Thin on purpose: dedicated routines wait for H7 data ([#3](https://github.com/wuyuz99/trellis/issues/3)) |
 
 ## Help shape it
 
@@ -130,6 +133,7 @@ Bugs and routines that misfired (ran when they shouldn't, or didn't run when the
 | Agent-memory stores (e.g. [agentkb](https://github.com/isaac-flath/agentkb), MCP memory servers) | Automatic capture and recall of session knowledge | They automate capture; Trellis is the curation layer (reinforce, promote, demote). Capture wasn't where things failed in practice, upkeep was |
 
 ## Changelog
+- **0.1.4**: knowledge folders. If you keep an LLM-Wiki folder (`index.md`, `log.md`, `sources/`, its own `AGENTS.md`), adopt maps it with one `knowledge:` line instead of moving it. "Ingest this", "ask my wiki" and "lint my wiki" work from any session and follow the folder's own rules, with fixed guards: sources are never edited, ingest waits for you before writing, lint only reports, and every change is listed. New `wiki-status` (read-only: pages missing from `index.md`, broken index links, sources never ingested, last ingest/query/lint), run by review, which offers a lint when it's due. `check-commit DIR` checks a knowledge folder that has its own git repo. `system-report` adds H7 (counts only).
 - **0.1.3**: on Windows, the helper script crashed instead of reporting when output contained non-ASCII file names (Python writes cp1252 to pipes there), so `check-commit` could fail on such repos. It now always writes UTF-8. Start day keeps an owner's closing line (such as "Today's one thing:") last instead of adding a question after it. Evals moved to `trellis/evals/` with date-independent graders; the smoke test runs in CI on Linux, macOS and Windows; issue templates for usage reports, misfires and bugs.
 - **0.1.2**: fixes from the first usage report with Trellis installed. The SessionStart task pointer now prefers the task whose name matches the folder and shows tasks that only share a repo as a weaker hint, so a shared repo name no longer crowds out the session's own task. New task writes the task file before creating the workspace, so a session opened in the workspace can see it. Lesson recall keeps the 2 strongest lessons and rotates the other 3 per session. Close task says what to do when it runs inside the workspace it has to remove.
 - **0.1.1**: fixes from a code review. `check-commit` now catches emptied or shrunk files with non-ASCII names and files that were moved and shrunk. SessionStart recalls lessons tagged `repo: *` after the repo's own lessons and matches task names only against whole folder names. SessionEnd counts a session as journaled only if it *wrote* a journal file for one of the days it spanned, not if it merely read today's. `usage` no longer counts sibling folders (such as `home-repo-workspace`) as the home repo, and counts each lesson change once. `journal-expire` keeps files that name an open task anywhere, not just in a heading. A configured home repo that is invalid is reported instead of silently falling back to a default location. The smoke test now isolates its checks and covers each fix.
@@ -141,6 +145,7 @@ Bugs and routines that misfired (ran when they shouldn't, or didn't run when the
 - Demotion decisions still rely on the user's judgment; an automated with/without-rule eval would make them evidence-based.
 - `rules` finds standing rules with a phrase heuristic ("never…", "without my approval", "from now on"…). It will miss rules phrased otherwise and list some one-off instructions; the routines confirm each one with the user.
 - First Trellis report (0.1.1, 3 days, 21 sessions) against the baseline: task file read unprompted 6 of 12 (was 3 of 7), 4 lessons reinforced (was 0 of 33), unjournaled work sessions 2 of 16 (was 1 of 8), triggering 34 of 34 with no false runs. Still weak: sessions that open with a direct request (review, explain) read the task file only at the end, and archive notes are never read again (0 of 11).
+- Knowledge folders (0.1.4) are routing only: Trellis follows the folder's own rules and doesn't ship ingest/query/lint routines of its own. H7 in the next report decides whether those get built.
 - Ideas not built yet: a `## Tried` (what didn't work) section, decisions linked to the ones they replace.
 - Does the SessionStart pointer help? In the first Trellis report it was right in 0 of 10 new sessions (fixed in 0.1.2), so the gain above came from elsewhere. The next report should measure the fixed pointer.
 - `pending.md` uses a heuristic (≥3 user turns, no journal file written for a day the session spanned). It may be noisy.
