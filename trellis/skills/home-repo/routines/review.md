@@ -18,13 +18,13 @@ Work through these steps and report a short summary at the end. If the user asks
    - `lessons --stale`: ask whether each still holds; keep, reword or retire.
    - Check that commands, paths and settings named in lessons still exist.
 5. **Retire what nobody reads.** Run `home_repo.py usage 60`. A reference or index that was written but never read in 60 days is a candidate to shrink, merge or delete; ask before deleting. (Task files and the active list are exempt, since they're read when the task is worked on.)
-   **Knowledge folder**, if the map has a `knowledge:` line: run `home_repo.py wiki-status` and report its counts (pages not in `index.md`, broken index links, sources whose file name no page or log entry mentions: a hint, since a page may cite a source by title). If it says lint is due, offer a report-only lint (`references/wiki.md`). Don't edit the folder during a review unless the user picks a fix.
+   **Knowledge folder**, if the map has a `knowledge:` line: run `home_repo.py wiki-status` and report its counts (pages not in `index.md`, broken index links, sources whose file name no page or log entry mentions: a hint, since a page may cite a source by title). If it says lint is due, offer a report-only lint (`references/wiki.md`). Leave the knowledge folder's own files alone unless the user picks a fix; the rest of the review goes on as usual.
 6. **Auto-memory sweep:** look at Claude Code auto-memory folders for cross-project facts, and offer to move them into references.
    **Rules sweep:** run `home_repo.py rules 14` (or since the last review). It lists sentences where the user stated a standing rule. Drop the ones already captured or only about one moment, and propose a place for the rest (`capture.md` placement table).
 7. **Expire old journals.** Run `home_repo.py journal-expire` (default 6 weeks, or the retention set in the repo's `CLAUDE.md`). Files whose tasks are all closed have already been condensed into archives; delete them after confirming with the user (git history keeps them). Files that still mention an open task stay.
 8. **Budget check:** keep `CLAUDE.md` at ≤40 lines. Move detail to references, and remove lines that duplicate the global file.
 9. **Skill candidates:** scan recent journals for repeated multi-step work. List them as ideas, but don't build them unasked.
-10. **Pattern log:** add a `## <date>` section summarizing what the review found and changed.
+10. **Pattern log:** add a `## <date>` section summarizing what the review found and changed. Write it now, before you report, even if decisions are still waiting on the user: list those as open, and add to the section once they're answered. A review whose findings aren't logged is lost if the user never replies.
 11. **Commit** through `commit.md`.
 
 Improving the system itself over time is a separate job: `system-report.md` produces a de-identified usage report, and comparing reports shows what's working.
