@@ -20,7 +20,7 @@ It's built around how the pattern was actually used, not how it was first imagin
 ```
 trellis/
 ├── .claude-plugin/plugin.json
-├── hooks/hooks.json, run.sh         SessionStart: points at the matching task file, recalls lessons, pending journals
+├── hooks/hooks.json, run.sh         SessionStart: points at the matching task file, recalls lessons, pending journals (in the home repo)
 │                                    SessionEnd: records sessions that ended without a journal entry
 ├── tests/smoke.sh                   script + hooks smoke test (bash tests/smoke.sh), run in CI on Linux, macOS, Windows
 ├── evals/                           10 eval cases with sample repos (claude plugin eval)
@@ -218,16 +218,16 @@ Bugs and routines that misfired (ran when they shouldn't, or didn't run when the
 - **0.1.0**: first public release. Task lifecycle (new, park, handoff, close with archive and journal digest), start-day / end-session / review / capture / commit routines, lessons with history that are reinforced, recalled at session start, promoted and demoted. Helper script (`locate`, `now`, `status`, `check-commit`, `lessons`, `usage`, `journal-expire`, `rules`), SessionStart/SessionEnd hooks, adoption of existing repos (including `AGENTS.md` / Home Repo pattern repos and Obsidian vaults), a de-identified `system-report` routine, 7 eval cases and a smoke test. Shaped by four private pre-release iterations and two usage reports; their findings are in the tables above.
 
 ## Known gaps / next questions
-- Do recalled lessons get used? First Trellis report: 2 of 19 recalled lessons were reinforced later, and every session in a repo saw the same 5. 0.1.2 rotates recall; the next report should show whether more of them get used.
+- Do recalled lessons get used? Rotation works (second Trellis report: 51 distinct lessons recalled, was 19), but only 3 of them were reinforced later, and the 2 fixed slots gave 4 lessons a third of all recall ([#17](https://github.com/wuyuz99/trellis/issues/17)).
 - `usage` counts from shell commands are heuristic and can misattribute files named in the same command.
 - Demotion decisions still rely on the user's judgment; an automated with/without-rule eval would make them evidence-based.
 - `rules` finds standing rules with a phrase heuristic ("never…", "without my approval", "from now on"…). It will miss rules phrased otherwise and list some one-off instructions; the routines confirm each one with the user.
 - First Trellis report (0.1.1, 3 days, 21 sessions) against the baseline: task file read unprompted 6 of 12 (was 3 of 7), 4 lessons reinforced (was 0 of 33), unjournaled work sessions 2 of 16 (was 1 of 8), triggering 34 of 34 with no false runs. Still weak: sessions that open with a direct request (review, explain) read the task file only at the end, and archive notes are never read again (0 of 11).
-- Knowledge folders (0.1.4) are routing only: Trellis follows the folder's own rules and doesn't ship ingest/query/lint routines of its own. H7 in the next report decides whether those get built.
+- Knowledge folders (0.1.4) are routing only: Trellis follows the folder's own rules and doesn't ship ingest/query/lint routines of its own. The second Trellis report found 2 ingests and no queries or lints, so those wait for real use ([#3](https://github.com/wuyuz99/trellis/issues/3)).
 - Ideas not built yet: a `## Tried` (what didn't work) section, decisions linked to the ones they replace.
-- Does the SessionStart pointer help? In the first Trellis report it was right in 0 of 10 new sessions (fixed in 0.1.2), so the gain above came from elsewhere. The next report should measure the fixed pointer.
-- `pending.md` uses a heuristic (≥3 user turns, no journal file written for a day the session spanned). It may be noisy.
-- Matching a task to the current directory uses the task name and `Repos:` line; repo names that also appear as ordinary folder names may give false matches.
+- Second Trellis report (0.2.1, 6 days, 52 sessions): the startup pointer was right in 18 of 18 new workspaces (was 0 of 10), and the task file was read early and unprompted in 27 of 28 project sessions (was 6 of 12), including 17 of 18 that opened with a direct request. `GUIDE.md` was no longer used, archive notes were read as reference in 7 sessions (was 0), and 1 workspace was left after a close (was 7). Knowledge folder: 2 ingests, routed correctly from outside the home repo; no query or lint yet, so #3 stays deferred.
+- `pending.md` uses a heuristic: ≥3 typed prompts, and no journal write for a day the session spanned (a transcript tool call, or an inline script that names the journal while a spanned day's journal file changed), or ≥3 prompts on a later day than its last journal write. Sessions whose last prompt is over 7 days old are skipped. Second Trellis report: 2 of 7 entries were real before these rules (0.2.2); the next report should measure them.
+- Matching a task to the current directory uses the task name, the task name plus a `-suffix` (sub-workspaces; names of 2+ words only), and the `Repos:` line (named only when one task matches). Repo names that also appear as ordinary folder names may give false matches.
 - Two archive formats existed in the source repo; the template sets one. Migrating old archives is not automated.
 - Scopes (work / personal / family) are a recurring idea in personal-context writing, but every usage report so far is work tasks only. Not built; revisit if non-work use shows up.
 - `[[wikilinks]]` between tasks, lessons and archives would make the repo browsable in Obsidian. Not built; only worth it if users open the repo as a vault.

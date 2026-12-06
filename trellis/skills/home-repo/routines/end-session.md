@@ -15,6 +15,6 @@ Journaling is the routine people forget most. Do it quickly, and draft it yourse
 ## Catching up (pending sessions)
 
 The optional Claude Code SessionEnd hook adds a line to `meta/pending.md` for sessions that ended without a journal entry. When asked (or from start-day):
-1. For each pending line, look at that session's transcript if it's available (the path is in the line) and draft a short journal section, marked `(drafted later)`.
+1. For each pending line, first check whether the work is already in the journal (a park or close entry for that task, or an entry written later). If so, drop the line. Otherwise look at that session's transcript if it's available (the path is in the line) and draft a short journal section, marked `(drafted later)`.
 2. Show the drafts. Append the ones the user approves, and drop the rest.
 3. Remove the handled lines from `meta/pending.md`.

@@ -68,8 +68,25 @@ tool() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assista
 { for m in "where was I" "ok" "thanks"; do user "$m"; done; tool Read "$HN/journal/$TODAY.md"; } > "$P/readjournal.jsonl"
 { for m in "end of day" "ok" "thanks"; do user "$m"; done; tool Edit "$HN/journal/$TODAY.md"; } > "$P/wrotejournal.jsonl"
 # last prompt before midnight; the assistant writes the next day's journal after it (local timestamps)
-{ for m in "late fix" "ok" "wrap up"; do user "$m" 2026-01-01T23:55:00; done
-  tool Write "$HN/journal/2026-01-02.md" 2026-01-02T00:05:00; } > "$P/midnight.jsonl"
+PY=$(command -v python3 || command -v python)
+day() { "$PY" -c "import datetime as d; print(d.date.today() - d.timedelta(days=$1))"; }   # N days ago (portable `date -d`)
+D1=$(day 1) D3=$(day 3)
+{ for m in "late fix" "ok" "wrap up"; do user "$m" "${D1}T23:55:00"; done
+  tool Write "$HN/journal/$TODAY.md" "${TODAY}T00:05:00"; } > "$P/midnight.jsonl"
+# journaled by an inline script with no shell redirect (#8): a literal path, then a path built from a variable
+shell() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"%s"}}]}}\n' "${2:-${TODAY}T10:00:00Z}" "$1"; }
+{ for m in "fix it" "ok" "end of session"; do user "$m"; done
+  shell "python - <<EOF\\nopen('$HN/journal/$TODAY.md', 'a').write('x')\\nEOF"; } > "$P/scriptjournal.jsonl"
+{ for m in "fix it" "ok" "end of session"; do user "$m" "${D1}T10:00:00Z"; done   # started yesterday: the file check can't depend on the hour
+  shell "python -c 'import pathlib; (pathlib.Path(R) / \\\"journal\\\" / f\\\"{d}.md\\\").open(\\\"a\\\").write(\\\"x\\\")'" "${D1}T10:05:00Z"; } > "$P/varjournal.jsonl"
+# journaled on day 1 of a long session, then 3 prompts on a later day (#9)
+{ for m in "start" "ok" "park it"; do user "$m" "${D3}T10:00:00Z"; done; tool Edit "$HN/journal/$D3.md" "${D3}T10:05:00Z"
+  for m in "back again" "fix more" "and more"; do user "$m" "${D1}T10:00:00Z"; done; } > "$P/multiday.jsonl"
+# the same, but only 2 prompts after the entry: still covered
+{ for m in "start" "ok" "park it"; do user "$m" "${D3}T10:00:00Z"; done; tool Edit "$HN/journal/$D3.md" "${D3}T10:05:00Z"
+  for m in "thanks" "bye"; do user "$m" "${D1}T10:00:00Z"; done; } > "$P/multidayshort.jsonl"
+# a session whose last prompt is weeks old (started before adoption, ended when its terminal closed) (#12)
+{ for m in "old work" "ok" "thanks"; do user "$m" 2026-01-01T10:00:00Z; done; } > "$P/stale.jsonl"
 { user "x"; tool Read "${HN}-workspace/iteration-1/sibling.md"; tool Read "$HN/tasks/active.md"; } > "$P/sibling.jsonl"
 
 check "usage runs, ignores a sibling folder" "out=\$($RUN usage 30) && echo \"\$out\" | grep -q 'tasks/active.md' && ! echo \"\$out\" | grep -q 'sibling'"
@@ -78,10 +95,20 @@ check "rules finds the stated rule"         "$RUN rules 30 | grep -q 'never push
 # hooks
 start() { echo "{\"cwd\":\"$1\",\"session_id\":\"s1\"}" | $RUN hook-session-start; }
 end() { echo "{\"cwd\":\"/work/orders-api\",\"transcript_path\":\"$PN/$1\"}" | $RUN hook-session-end; }
-check "SessionStart points at tasks for the repo" \
-  "start /work/orders-api | grep -q 'Open tasks in this repo: tasks/export-timeout.md'"
-check "SessionStart ignores a task name inside a longer folder name" \
-  "! start /work/export-timeout-notes | grep -q 'tasks/export-timeout.md'"
+check "SessionStart names the only open task for the repo" \
+  "start /work/orders-api | grep -q 'Open task in this repo: tasks/export-timeout.md'"
+check "SessionStart ignores a task name inside a longer word" \
+  "! start /work/myexport-timeout | grep -q 'tasks/export-timeout.md'"
+check "SessionStart matches a sub-workspace named <task>-<suffix> to its task" \
+  "start /work/export-timeout-review | grep -q 'part of task tasks/export-timeout.md'"
+printf '# Api\n' > "$H/tasks/api.md"
+check "SessionStart doesn't prefix-match a one-word task name" \
+  "! start /work/api-gateway | grep -q 'tasks/api.md'"
+rm "$H/tasks/api.md"
+printf '# Other\n\nTicket: none | Backend: none | Repos: orders-api (base main)\n' > "$H/tasks/other-orders.md"
+check "SessionStart lists no repo tasks when several match" \
+  "! start /work/orders-api | grep -q 'Open task'"
+rm "$H/tasks/other-orders.md"
 # a workspace named after its task: only that task, even though another task lists the same repo
 printf '# Other\n\nTicket: none | Backend: none | Repos: orders-api (base main)\n' > "$H/tasks/other-orders.md"
 check "SessionStart prefers the task named by the folder" \
@@ -108,6 +135,21 @@ check "SessionEnd skips a session that wrote today's journal" \
   "end wrotejournal.jsonl && ! grep -q wrotejournal.jsonl $H/meta/pending.md"
 check "SessionEnd skips a session that journaled after midnight" \
   "end midnight.jsonl && ! grep -q midnight.jsonl $H/meta/pending.md"
+check "SessionEnd skips a session that journaled through an inline script" \
+  "end scriptjournal.jsonl && ! grep -q scriptjournal.jsonl $H/meta/pending.md"
+check "SessionEnd records a script that names a journal but never wrote one" \
+  "rm -f $H/journal/$TODAY.md && end varjournal.jsonl && grep -q varjournal.jsonl $H/meta/pending.md"
+mkdir -p "$H/journal" && echo "# $TODAY" >> "$H/journal/$TODAY.md"   # the variable-path script's write lands now
+check "SessionEnd skips a script journal write whose path is built at run time" \
+  "sed -i.bak '/varjournal/d' $H/meta/pending.md && end varjournal.jsonl && ! grep -q varjournal.jsonl $H/meta/pending.md"
+check "SessionEnd records work on a later day after the session's journal entry" \
+  "end multiday.jsonl && grep -q multiday.jsonl $H/meta/pending.md"
+check "SessionEnd skips a couple of prompts after the journal entry" \
+  "end multidayshort.jsonl && ! grep -q multidayshort.jsonl $H/meta/pending.md"
+check "SessionEnd skips a session whose last prompt is weeks old" \
+  "end stale.jsonl && ! grep -q stale.jsonl $H/meta/pending.md"
+check "SessionStart shows pending sessions only in the home repo" \
+  "! start /work/orders-api | grep -q 'without a journal entry' && start $HN | grep -q 'without a journal entry (oldest '"
 mkdir -p "$T/empty/cwd"
 check "hooks exit 0 with no home repo" \
   "cd $T/empty/cwd && out=\$(HOME=$T/empty USERPROFILE=$T/empty $RUN hook-session-start </dev/null) && [ -z \"\$out\" ]"
