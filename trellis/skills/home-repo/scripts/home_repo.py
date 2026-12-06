@@ -186,6 +186,13 @@ def cmd_status() -> int:
     print(f"active tasks: {len(tasks)}")
     for t in tasks:
         print(f"  {t}")
+    # A task file that neither list mentions has dropped out of sight (in use, a resume removed the backlog
+    # line without adding the active one). Archived tasks live in tasks/archive/ and aren't checked.
+    lists = (read(repo / "tasks" / "active.md") + "\n" + read(repo / "tasks" / "backlog.md")).lower()
+    unlisted = [tf.name for tf in sorted((repo / "tasks").glob("*.md")) if tf.name not in ("active.md", "backlog.md")
+                and not re.search(r"(?<![\w-])" + re.escape(tf.stem.lower()) + r"(?![\w-])", lists)]
+    if unlisted:
+        print(f"task files in neither active.md nor backlog.md: {', '.join(unlisted)}")
 
     pend = pending_lines(repo)
     if pend:

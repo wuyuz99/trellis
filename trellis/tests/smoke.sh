@@ -31,6 +31,9 @@ check "now prints a timestamp"              "$RUN now | grep -qE '[0-9]{4}-[0-9]
 check "status runs"                         "$RUN status | grep -q 'CLAUDE.md:'"
 check "check-commit flags emptied file"     "cd $H && git add -A && guard_blocks 'EMPTIED: tasks/backlog.md'"
 (cd "$H" && git reset -q && git checkout -q -- . && git clean -qfd)   # back to the committed sample
+check "status lists a task file in neither list" \
+  "printf '# Lost\n' > $H/tasks/lost-task.md && out=\$($RUN status) && echo \"\$out\" | grep -qx 'task files in neither active.md nor backlog.md: lost-task.md'"
+rm -f "$H/tasks/lost-task.md"
 check "lessons --lint runs"                 "$RUN lessons --lint"
 check "lessons --repo runs"                 "$RUN lessons --repo /work/orders-api"
 check "journal-expire runs"                 "$RUN journal-expire"
