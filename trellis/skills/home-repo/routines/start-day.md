@@ -4,7 +4,7 @@ Goal: in under a minute, the user knows what's on, and the agent has loaded the 
 
 1. Run `home_repo.py status`. It reports active tasks, pending unjournaled sessions, uncommitted changes, `CLAUDE.md` size, and files that are suspiciously empty.
 2. **Handle problems first, briefly:**
-   - Pending sessions in `meta/pending.md`: offer to draft journal entries for them (see `end-session.md`, "Catching up").
+   - Pending sessions in `meta/pending.md`: offer to catch them up now (see `end-session.md`, "Catching up"), and settle every entry: draft it or drop it. In past use start-day only read the list in 2 of 3 runs, and it grew from 1 to 14 entries in 4 days.
    - Uncommitted changes from an earlier day: offer to commit them through `commit.md`.
    - Empty or truncated files: say so before anything else. In past use this caught a commit that had emptied a planning file.
 3. Read `tasks/active.md` and the **latest** journal file only. Don't read older journals unless asked.

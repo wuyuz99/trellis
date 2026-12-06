@@ -186,6 +186,15 @@ def cmd_status() -> int:
     print(f"active tasks: {len(tasks)}")
     for t in tasks:
         print(f"  {t}")
+    # A task file that neither list mentions has dropped out of sight (in use, a resume removed the backlog
+    # line without adding the active one). Archived tasks live in tasks/archive/ and aren't checked.
+    lists = (read(repo / "tasks" / "active.md") + "\n" + read(repo / "tasks" / "backlog.md")).lower()
+    # Only files shaped like a task (a Ticket: line or a ## Next section), so an adopted repo's tasks/README.md isn't one.
+    unlisted = [tf.name for tf in sorted((repo / "tasks").glob("*.md")) if tf.name not in ("active.md", "backlog.md")
+                and re.search(r"(?im)^(ticket:|## next)", read(tf))
+                and not re.search(r"(?<![\w-])" + re.escape(tf.stem.lower()) + r"(?![\w-])", lists)]
+    if unlisted:
+        print(f"task files in neither active.md nor backlog.md: {', '.join(unlisted)}")
 
     pend = pending_lines(repo)
     if pend:
@@ -431,9 +440,53 @@ WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 SHELL_TOOLS = {"Bash", "PowerShell"}
 # Repo-relative files named in a shell command, and signs that the command writes rather than reads.
 SHELL_FILE = re.compile(r"(?<![\w.-])((?:tasks|journal|references|meta)/[\w./-]+?\.md|CLAUDE\.md|AGENTS\.md|inbox\.md|GUIDE\.md)\b")
-JOURNAL_FILE = re.compile(r"journal/(\d{4}-\d{2}-\d{2})\.md")
+JOURNAL_FILE = re.compile(r"journal/(\d{4}-\d{2}-\d{2})\.md(?![\w.])")
 TIMESTAMP = re.compile(r'"timestamp"\s*:\s*"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})[^"]*?(Z|[+-]\d{2}:\d{2})?"')
 SHELL_WRITE = re.compile(r"(?<![<2&])>{1,2}(?!&)|\btee\b|\bsed\s+-i|\b(?:mv|rm|cp)\s|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item")
+# SessionEnd: did a shell command write a journal entry? Shell is the hard case (file tools name their file).
+# A write mode for open(): w/a/x with optional b/t/+, or an r+ update mode.
+_MODE = r"['\"](?:[wax][bt]?\+?|r\+[bt]?|r[bt]\+)['\"]"
+# Writes from an inline script (python - <<EOF, python -c, node -e), which have no shell redirect: opening a
+# file for writing, not any `.write(` (sys.stdout.write of a journal is a read). The mode must be open()'s own
+# argument (one level of nested parentheses allowed in the path), so open(j).read().replace('-', 'x') is a read.
+SCRIPT_WRITE = re.compile(r"\bopen\((?:[^()]|\([^()]*\))*?,\s*(?:mode\s*=\s*)?" + _MODE
+                          + r"|\.open\(\s*(?:mode\s*=\s*)?" + _MODE + r"|\.write_text\("
+                          r"|\b(?:append|write)File(?:Sync)?\(|\[IO\.File\]::(?:Append|Write)")
+# Shell writes: a redirect (not 2>, =>, or to /dev/null, $null, NUL), tee, sed -i, PowerShell's content cmdlets,
+# a copy or move.
+SHELL_WRITE_ANY = re.compile(r"(?<![<&\d>=-])>{1,2}(?!&)(?!\s*(?:/dev/null|\$null|NUL)\b)|\btee\b|\bsed\s+-i"
+                             r"|Set-Content|Add-Content|Out-File|\b(?:cp|mv)\s|Copy-Item|Move-Item")
+# A dated journal path: bare, or quoted (then it may hold spaces, as Windows home folders do).
+JOURNAL_DATED = (r"(?:\"[^\"\n]*?|'[^'\n]*?|[^\s\"'<>|;&]*)journal/(\d{4}-\d{2}-\d{2})\.md(?![\w.])")
+# Certain: the write's own target is a dated journal file: a redirect, tee, sed -i, a content cmdlet (flags
+# with values allowed before the path), a copy/move whose last argument is one, open() of it in a write mode,
+# or Path(…journal/D.md).write_text().
+SHELL_TO_JOURNAL = re.compile(
+    r"(?<![<&\d=-])>{1,2}\s*" + JOURNAL_DATED
+    + r"|(?:\btee\b|\bsed\s+-i\S*|Add-Content|Set-Content|Out-File)(?:\s+(?:-\w+(?:\s+(?![\"'])[^\s-]\S*)?|'[^']*'|\"[^\"]*\"))*?\s+"
+    + JOURNAL_DATED
+    + r"|(?:\b(?:cp|mv)\b|Copy-Item|Move-Item).*\s" + JOURNAL_DATED + r"[\"']?\s*$"
+    + r"|\bopen\(\s*[fr]?" + JOURNAL_DATED + r"[\"']\s*,\s*(?:mode\s*=\s*)?" + _MODE
+    + r"|" + JOURNAL_DATED + r"[\"']\s*\)\s*\.(?:write_text\(|open\(\s*(?:mode\s*=\s*)?" + _MODE + r")")
+# The home repo's journal folder as a path part (journal/…, "journal" in a path join); not app.db-journal or journalctl.
+JOURNAL_REF = re.compile(r"(?<![\w.-])journal(?:/|['\"])")
+SHELL_STATEMENT = re.compile(r"\n|;|&&|\|\|")
+# A maybe-write counts if a journal entry heading (`## <name> HH:MM`) is stamped this close to the command and
+# the command itself carries that heading's name (so another session's entry doesn't count for this one).
+ENTRY_HEADING = re.compile(r"(?m)^##\s+(.*?)\s+(\d{1,2}):(\d{2})\b")
+ENTRY_WINDOW = dt.timedelta(minutes=10)
+PENDING_MAX_AGE = 7  # days: a session whose last prompt is older than this isn't worth catching up
+
+
+def _when(stamp: tuple[str, str] | None) -> dt.datetime | None:
+    """A TIMESTAMP match (minute, offset) as an aware local datetime; no offset means local time."""
+    if not stamp:
+        return None
+    minute, tz = stamp
+    try:
+        return dt.datetime.fromisoformat(minute + ("+00:00" if tz == "Z" else tz)).astimezone()
+    except ValueError:
+        return None
 
 
 def _norm(p: str) -> str:
@@ -618,6 +671,15 @@ def cmd_context() -> int:
     return print_context({"session_id": dt.date.today().isoformat()})
 
 
+def _inside(path: Path, root: Path) -> bool:
+    """Whether path is root or under it (resolved, so aliases and relative paths compare equal)."""
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
 def print_context(data: dict) -> int:
     repo = locate()
     if not repo:
@@ -626,17 +688,23 @@ def print_context(data: dict) -> int:
     lines = [f"[home-repo] Personal context repo: {repo}. Use the home-repo skill for day/session/task routines."]
 
     # Does this directory belong to a task? Match whole cwd path components (a substring test would
-    # match task "api" in /work/orders-api). A task-name match is strong: the workspace is named after
-    # the task. A "Repos:" match is weak: most tasks share a repo, so every session there matched the
-    # same few unrelated tasks and crowded out its own. Show repo matches only when no name matches.
-    named, by_repo = [], []
+    # match task "api" in /work/orders-api). Three tiers, strongest first:
+    # - named: a component is the task name (the workspace is named after the task).
+    # - parent: a component is the task name plus "-<suffix>" (a sub-workspace such as
+    #   export-timeout-review). Only for names of 2+ words, so task "api" doesn't claim api-gateway.
+    # - by_repo: the task's "Repos:" line lists a component. Weak: most tasks share a repo, and a list of
+    #   several was never the right one in use (0 of 3), so name it only when it is the only match.
+    named, parent, by_repo = [], [], []
     cwd_parts = {p.lower() for p in cwd.parts}
     for tf in sorted((repo / "tasks").glob("*.md")):
         if tf.name in ("active.md", "backlog.md"):
             continue
-        rel = tf.relative_to(repo).as_posix()
-        if tf.stem.lower() in cwd_parts:
+        rel, stem = tf.relative_to(repo).as_posix(), tf.stem.lower()
+        if stem in cwd_parts:
             named.append(rel)
+            continue
+        if "-" in stem and any(p.startswith(stem + "-") for p in cwd_parts):
+            parent.append((len(stem), rel))
             continue
         head = "\n".join(read(tf).splitlines()[:4]).lower()
         m = re.search(r"repos:\s*([^\n(|]+)", head)
@@ -644,8 +712,11 @@ def print_context(data: dict) -> int:
             by_repo.append(rel)
     if named:
         lines.append(f"[home-repo] This directory is task {', '.join(named[:3])}. Read it before starting work.")
-    elif by_repo:
-        lines.append(f"[home-repo] Open tasks in this repo: {', '.join(by_repo[:3])}. Read the one this session is for, if any.")
+    elif parent:
+        best = max(parent)[1]  # the longest name: export-timeout-fix beats export-timeout
+        lines.append(f"[home-repo] This directory looks like part of task {best} (named after it). Read it before starting work.")
+    elif len(by_repo) == 1:
+        lines.append(f"[home-repo] Open task in this repo: {by_repo[0]}. Read it if this session is for it.")
 
     recalled = lessons_for(repo, cwd)
     if recalled:
@@ -655,9 +726,14 @@ def print_context(data: dict) -> int:
         if len(recalled) > MAX_RECALL:
             lines.append(f"  … {len(recalled) - MAX_RECALL} more: home_repo.py lessons --repo")
 
+    # Pending sessions get caught up from the home repo (start-day, review), so say so only there. Shown in
+    # every project session, the line was printed 42 times in a week and acted on twice.
     pend = pending_lines(repo)
-    if pend:
-        lines.append(f"[home-repo] {len(pend)} earlier session(s) ended without a journal entry; offer to catch up at a natural pause.")
+    if pend and _inside(cwd, repo):
+        oldest = min((m.group(1) for m in map(re.compile(r"^- (\d{4}-\d{2}-\d{2})").match, pend) if m), default="")
+        since = f" (oldest {oldest})" if oldest else ""
+        lines.append(f"[home-repo] {len(pend)} earlier session(s) ended without a journal entry{since}; "
+                     "offer to catch up (end-session.md, \"Catching up\").")
     print("\n".join(lines))
     return 0
 
@@ -670,15 +746,16 @@ def cmd_hook_session_end() -> int:
     transcript = data.get("transcript_path") or ""
     cwd = data.get("cwd") or ""
     if cwd and Path(cwd).resolve() == repo:
-        return 0  # sessions maintaining the repo itself journal in-line
+        return 0  # sessions maintaining the repo itself journal in-line (not its subfolders, e.g. a knowledge folder)
     try:
         lines = open(transcript, encoding="utf-8", errors="replace") if transcript else []
     except OSError:
         lines = []
 
-    user_turns = 0  # prompts the user typed; tool results are also "user" records, so don't count those
+    turns: list[dt.datetime | None] = []  # prompts the user typed (tool results are also "user" records)
     stamps: set[tuple[str, str]] = set()  # (minute, offset) of every record: the dates the session spanned
-    journal_writes: set[str] = set()  # dates of journal files the session wrote
+    writes_seen: list[tuple[str, dt.datetime | None]] = []  # (journal date, when): writes the transcript shows
+    candidates: list[tuple[dt.datetime, str]] = []  # (when, command): shell commands that may have written one
     for l in lines:  # one pass, one line in memory at a time
         m = TIMESTAMP.search(l)
         if m:
@@ -690,24 +767,58 @@ def cmd_hook_session_end() -> int:
             obj = json.loads(l)
         except ValueError:
             continue
-        user_turns += sum(1 for _ in _user_texts(obj))
+        when = _when(m.groups("") if m else None)
+        turns += [when for _ in _user_texts(obj)]
         for name, inp in _tool_uses(obj):
             target = _tool_target(name, inp)
-            if target and target[1]:  # reading today's journal is not writing one
-                journal_writes |= set(JOURNAL_FILE.findall(target[0].replace("\\", "/")))
+            if not target:
+                continue
+            text = target[0].replace("\\", "/")
+            if name not in SHELL_TOOLS:
+                if target[1]:  # reading today's journal is not writing one
+                    writes_seen += [(d, when) for d in JOURNAL_FILE.findall(text)]
+                continue
+            # Certain: a statement's write targets a dated journal path itself (see SHELL_TO_JOURNAL).
+            dated = {g for st in SHELL_STATEMENT.split(text) for m2 in SHELL_TO_JOURNAL.finditer(st)
+                     for g in m2.groups() if g}
+            if dated:
+                writes_seen += [(d, when) for d in dated]
+            elif when and JOURNAL_REF.search(text) and (SHELL_WRITE_ANY.search(text) or SCRIPT_WRITE.search(text)):
+                # Maybe: names the journal and writes something, e.g. a path in a variable
+                # (J=…/journal/$d.md; echo … >> "$J") or built in a script.
+                candidates.append((when, text))
     if hasattr(lines, "close"):
         lines.close()
     days = {dt.date.today().isoformat()}
-    for minute, tz in stamps:  # to the minute: enough for the local date
-        try:
-            ts = dt.datetime.fromisoformat(minute + ("+00:00" if tz == "Z" else tz))
-            days.add(ts.astimezone().date().isoformat())  # no offset: taken as local time
-        except ValueError:
-            pass
-    if user_turns < 3:
+    times = [t for t in (_when(s) for s in stamps) if t]
+    days |= {t.date().isoformat() for t in times}
+    if len(turns) < 3:
         return 0  # trivial session; not worth journaling
-    if journal_writes & days:
-        return 0  # the session already wrote a journal entry
+    typed = [t for t in turns if t]
+    if typed and max(typed) < dt.datetime.now().astimezone() - dt.timedelta(days=PENDING_MAX_AGE):
+        return 0  # e.g. a session from before adoption that ended when its terminal finally closed
+    # A maybe-write counts if a spanned day's journal has an entry heading stamped within minutes of the command,
+    # and the command carries that heading's name (the entry text it wrote). The content, not the file's change
+    # time: the day's journal is shared, and other sessions (or a pull) keep appending to it.
+    if candidates:
+        stamped = []
+        for d in days:
+            for name_, hh, mm in ENTRY_HEADING.findall(read(repo / "journal" / f"{d}.md")):
+                try:
+                    stamped.append((d, name_.strip(), dt.datetime.fromisoformat(f"{d}T{int(hh):02d}:{mm}").astimezone()))
+                except ValueError:
+                    pass
+        writes_seen += [(d, w) for w, cmd in candidates for d, name_, t in stamped
+                        if name_ and name_ in cmd and abs(t - w) <= ENTRY_WINDOW]
+    # Only entries for days the session spanned count (fixing an old journal's typo doesn't cover today's work).
+    spanned = [(d, w) for d, w in writes_seen if d in days]
+    if spanned:
+        # Covered, unless the session went on to work on a day later than the newest journal day it wrote:
+        # one entry on day 1 of a session that ran for days used to clear all of it, and a late note added to
+        # an earlier day's journal doesn't cover the day it was written on.
+        newest = max(d for d, _ in spanned)
+        if sum(t.date().isoformat() > newest for t in typed) < 3:
+            return 0
 
     now = dt.datetime.now()
     entry = f"- {now:%Y-%m-%d %H:%M} | cwd {cwd} | transcript {transcript}\n"

@@ -31,6 +31,9 @@ check "now prints a timestamp"              "$RUN now | grep -qE '[0-9]{4}-[0-9]
 check "status runs"                         "$RUN status | grep -q 'CLAUDE.md:'"
 check "check-commit flags emptied file"     "cd $H && git add -A && guard_blocks 'EMPTIED: tasks/backlog.md'"
 (cd "$H" && git reset -q && git checkout -q -- . && git clean -qfd)   # back to the committed sample
+check "status lists a task file in neither list" \
+  "printf '# Lost\n\n## Next\n- x\n' > $H/tasks/lost-task.md && printf '# Notes\n' > $H/tasks/README.md && out=\$($RUN status) && echo \"\$out\" | grep -qx 'task files in neither active.md nor backlog.md: lost-task.md'"
+rm -f "$H/tasks/lost-task.md" "$H/tasks/README.md"
 check "lessons --lint runs"                 "$RUN lessons --lint"
 check "lessons --repo runs"                 "$RUN lessons --repo /work/orders-api"
 check "journal-expire runs"                 "$RUN journal-expire"
@@ -68,8 +71,72 @@ tool() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assista
 { for m in "where was I" "ok" "thanks"; do user "$m"; done; tool Read "$HN/journal/$TODAY.md"; } > "$P/readjournal.jsonl"
 { for m in "end of day" "ok" "thanks"; do user "$m"; done; tool Edit "$HN/journal/$TODAY.md"; } > "$P/wrotejournal.jsonl"
 # last prompt before midnight; the assistant writes the next day's journal after it (local timestamps)
-{ for m in "late fix" "ok" "wrap up"; do user "$m" 2026-01-01T23:55:00; done
-  tool Write "$HN/journal/2026-01-02.md" 2026-01-02T00:05:00; } > "$P/midnight.jsonl"
+for PY in python3 python py; do   # the first Python that runs (python3 can be the Windows Store stub), as hooks/run.sh does
+  "$PY" -c 'import sys' >/dev/null 2>&1 && break
+done
+day() { "$PY" -c "import datetime as d; print(d.date.today() - d.timedelta(days=$1))"; }   # N days ago (portable `date -d`)
+D1=$(day 1) D2=$(day 2) D3=$(day 3)
+NOW=$("$PY" -c "import datetime as d; print(d.datetime.now().strftime('%Y-%m-%dT%H:%M:%S'))")   # local time: a script write the journal file check can match
+# (not today's journal, which always counts: the day has to come from the timestamps)
+{ for m in "late fix" "ok" "wrap up"; do user "$m" "${D2}T23:55:00"; done
+  tool Write "$HN/journal/$D1.md" "${D1}T00:05:00"; } > "$P/midnight.jsonl"
+# journaled by an inline script with no shell redirect (#8): a literal path, then a path built from a variable
+shell() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"%s"}}]}}\n' "${2:-${TODAY}T10:00:00Z}" "$1"; }
+{ for m in "fix it" "ok" "end of session"; do user "$m"; done
+  shell "python - <<EOF\\nopen('$HN/journal/$TODAY.md', 'a').write('x')\\nEOF"; } > "$P/scriptjournal.jsonl"
+# (stamped now, writing an entry headed export-timeout: the checks below put that heading in today's journal)
+{ for m in "fix it" "ok" "end of session"; do user "$m" "${D1}T10:00:00"; done
+  shell "python -c 'import pathlib; (pathlib.Path(R) / \\\"journal\\\" / f\\\"{d}.md\\\").open(\\\"a\\\").write(\\\"## export-timeout\\\")'" "$NOW"; } > "$P/varjournal.jsonl"
+# the path in a variable, the write in the next statement (main counted this as journaled)
+{ for m in "fix it" "ok" "end of session"; do user "$m" "${D1}T10:00:00"; done
+  shell "J=$HN/journal/$TODAY.md; echo '## export-timeout' >> \\\"\$J\\\"" "$NOW"; } > "$P/twostep.jsonl"
+# the same shape, but what it wrote isn't the heading near it (another session's entry): not journaled
+{ for m in "fix it" "ok" "end of session"; do user "$m" "${D1}T10:00:00"; done
+  shell "J=$HN/journal/$TODAY.md; echo '- note' >> \\\"\$J\\\"" "$NOW"; } > "$P/othersession.jsonl"
+# journaled on day 1; on a later day 3 prompts, then a late note added to day 1's journal: the later day is unjournaled
+{ for m in "start" "ok" "park it"; do user "$m" "${D3}T10:00:00"; done; tool Edit "$HN/journal/$D3.md" "${D3}T10:05:00"
+  for m in "back" "fix" "more"; do user "$m" "${D1}T10:00:00"; done; tool Edit "$HN/journal/$D3.md" "${D1}T18:00:00"; } > "$P/latenote.jsonl"
+# reads that look like writes: a listing redirected elsewhere (yesterday, so the journal changed long after it), output to /dev/null
+{ for m in "list" "ok" "thanks"; do user "$m" "${D1}T10:00:00"; done
+  shell "ls $HN/journal/ > list.txt" "${D1}T10:05:00"; } > "$P/lsjournal.jsonl"
+{ for m in "show" "ok" "thanks"; do user "$m"; done
+  shell "cat $HN/journal/$TODAY.md >/dev/null 2>>err.log" "$NOW"; } > "$P/devnulljournal.jsonl"
+# journaled on day 1; on a later day 3 prompts, then a typo fixed in an old journal: that day is still unjournaled
+{ for m in "start" "ok" "park it"; do user "$m" "${D3}T10:00:00"; done; tool Edit "$HN/journal/$D3.md" "${D3}T10:05:00"
+  for m in "back" "fix" "more"; do user "$m" "${D1}T10:00:00"; done; tool Edit "$HN/journal/2026-01-01.md" "${D1}T10:10:00"; } > "$P/oldjournal.jsonl"
+# an entry drafted elsewhere and copied into place; a read whose later call takes a quoted 'x' argument
+{ for m in "end of session" "ok" "thanks"; do user "$m"; done
+  shell "cp /tmp/entry.md $HN/journal/$TODAY.md"; } > "$P/cpjournal.jsonl"
+{ for m in "show" "ok" "thanks"; do user "$m"; done
+  shell "python -c \\\"print(open('$HN/journal/$TODAY.md').read().replace('-', 'x'))\\\""; } > "$P/replacejournal.jsonl"
+# an inline script in text-append mode; one that reads the journal and writes elsewhere; a .md.bak next to it
+{ for m in "end of session" "ok" "thanks"; do user "$m"; done
+  shell "python - <<EOF\\nopen('$HN/journal/$TODAY.md', 'at').write('x')\\nEOF"; } > "$P/atjournal.jsonl"
+{ for m in "back up" "ok" "thanks"; do user "$m"; done
+  shell "python - <<EOF\\nwith open('$HN/journal/$TODAY.md') as f, open('out.txt', 'w') as g: g.write(f.read())\\nEOF"; } > "$P/readwrite.jsonl"
+{ for m in "back up" "ok" "thanks"; do user "$m"; done; shell "echo hi >> $HN/journal/$TODAY.md.bak"; } > "$P/bakjournal.jsonl"
+# journaled on day 1 of a long session, then 3 prompts on a later day (#9)
+{ for m in "start" "ok" "park it"; do user "$m" "${D3}T10:00:00"; done; tool Edit "$HN/journal/$D3.md" "${D3}T10:05:00"
+  for m in "back again" "fix more" "and more"; do user "$m" "${D1}T10:00:00"; done; } > "$P/multiday.jsonl"
+# the same, but only 2 prompts after the entry: still covered
+{ for m in "start" "ok" "park it"; do user "$m" "${D3}T10:00:00"; done; tool Edit "$HN/journal/$D3.md" "${D3}T10:05:00"
+  for m in "thanks" "bye"; do user "$m" "${D1}T10:00:00"; done; } > "$P/multidayshort.jsonl"
+# a session whose last prompt is weeks old (started before adoption, ended when its terminal closed) (#12)
+{ for m in "old work" "ok" "thanks"; do user "$m" 2026-01-01T10:00:00Z; done; } > "$P/stale.jsonl"
+# not journal writes: a script that prints the journal, and project commands on a SQLite -journal file
+{ for m in "show me" "ok" "thanks"; do user "$m"; done
+  shell "python -c \\\"import sys; sys.stdout.write(open('$HN/journal/$TODAY.md').read())\\\""; } > "$P/printjournal.jsonl"
+{ for m in "reset the db" "ok" "thanks"; do user "$m" "${D1}T10:00:00"; done
+  shell "rm -f app.db-journal && journalctl -u app > log.txt" "${D1}T10:05:00"; } > "$P/dbjournal.jsonl"
+# journaled on day 1; on a later day 3 prompts, an rm of a -journal file, 2 more prompts: still flagged
+{ for m in "start" "ok" "park it"; do user "$m" "${D3}T10:00:00"; done; tool Edit "$HN/journal/$D3.md" "${D3}T10:05:00"
+  for m in "back" "fix" "more"; do user "$m" "${D1}T10:00:00"; done; shell "rm -f app.db-journal" "${D1}T10:10:00"
+  for m in "and" "more"; do user "$m" "${D1}T10:20:00"; done; } > "$P/multidaydb.jsonl"
+# journaled on day 1; on a later day 3 prompts, then a script journal entry through a variable path: covered
+{ for m in "start" "ok" "park it"; do user "$m" "${D3}T10:00:00"; done; tool Edit "$HN/journal/$D3.md" "${D3}T10:05:00"
+  for m in "back" "fix" "more"; do user "$m" "${D1}T10:00:00"; done
+  shell "python -c 'open(os.path.join(R, \\\"journal\\\", d + \\\".md\\\"), \\\"a\\\").write(\\\"## export-timeout\\\")'" "$NOW"
+  user "thanks" "$NOW"; } > "$P/multidayscript.jsonl"
 { user "x"; tool Read "${HN}-workspace/iteration-1/sibling.md"; tool Read "$HN/tasks/active.md"; } > "$P/sibling.jsonl"
 
 check "usage runs, ignores a sibling folder" "out=\$($RUN usage 30) && echo \"\$out\" | grep -q 'tasks/active.md' && ! echo \"\$out\" | grep -q 'sibling'"
@@ -78,10 +145,20 @@ check "rules finds the stated rule"         "$RUN rules 30 | grep -q 'never push
 # hooks
 start() { echo "{\"cwd\":\"$1\",\"session_id\":\"s1\"}" | $RUN hook-session-start; }
 end() { echo "{\"cwd\":\"/work/orders-api\",\"transcript_path\":\"$PN/$1\"}" | $RUN hook-session-end; }
-check "SessionStart points at tasks for the repo" \
-  "start /work/orders-api | grep -q 'Open tasks in this repo: tasks/export-timeout.md'"
-check "SessionStart ignores a task name inside a longer folder name" \
-  "! start /work/export-timeout-notes | grep -q 'tasks/export-timeout.md'"
+check "SessionStart names the only open task for the repo" \
+  "start /work/orders-api | grep -q 'Open task in this repo: tasks/export-timeout.md'"
+check "SessionStart ignores a task name inside a longer word" \
+  "! start /work/myexport-timeout | grep -q 'tasks/export-timeout.md'"
+check "SessionStart matches a sub-workspace named <task>-<suffix> to its task" \
+  "start /work/export-timeout-review | grep -q 'part of task tasks/export-timeout.md'"
+printf '# Api\n' > "$H/tasks/api.md"
+check "SessionStart doesn't prefix-match a one-word task name" \
+  "! start /work/api-gateway | grep -q 'tasks/api.md'"
+rm "$H/tasks/api.md"
+printf '# Other\n\nTicket: none | Backend: none | Repos: orders-api (base main)\n' > "$H/tasks/other-orders.md"
+check "SessionStart lists no repo tasks when several match" \
+  "! start /work/orders-api | grep -q 'Open task'"
+rm "$H/tasks/other-orders.md"
 # a workspace named after its task: only that task, even though another task lists the same repo
 printf '# Other\n\nTicket: none | Backend: none | Repos: orders-api (base main)\n' > "$H/tasks/other-orders.md"
 check "SessionStart prefers the task named by the folder" \
@@ -108,6 +185,59 @@ check "SessionEnd skips a session that wrote today's journal" \
   "end wrotejournal.jsonl && ! grep -q wrotejournal.jsonl $H/meta/pending.md"
 check "SessionEnd skips a session that journaled after midnight" \
   "end midnight.jsonl && ! grep -q midnight.jsonl $H/meta/pending.md"
+check "SessionEnd skips a session that journaled through an inline script" \
+  "end scriptjournal.jsonl && ! grep -q scriptjournal.jsonl $H/meta/pending.md"
+check "SessionEnd records a script that names a journal but never wrote one" \
+  "rm -f $H/journal/$TODAY.md && end varjournal.jsonl && grep -q varjournal.jsonl $H/meta/pending.md"
+mkdir -p "$H/journal" && printf '# %s\n\n## export-timeout %s\n- x\n' "$TODAY" "${NOW:11:5}" >> "$H/journal/$TODAY.md"   # the variable-path script's entry
+check "SessionEnd skips a script journal write whose path is built at run time" \
+  "sed -i.bak '/varjournal/d' $H/meta/pending.md && end varjournal.jsonl && ! grep -q varjournal.jsonl $H/meta/pending.md"
+check "SessionEnd skips a journal path set in one statement and written in the next" \
+  "end twostep.jsonl && ! grep -q twostep.jsonl $H/meta/pending.md"
+check "SessionEnd records a journal listing redirected elsewhere, with no entry near it" \
+  "end lsjournal.jsonl && grep -q lsjournal.jsonl $H/meta/pending.md"
+check "SessionEnd records a journal read sent to /dev/null" \
+  "end devnulljournal.jsonl && grep -q devnulljournal.jsonl $H/meta/pending.md"
+check "SessionEnd skips a session that copied its entry into the journal" \
+  "end cpjournal.jsonl && ! grep -q cpjournal.jsonl $H/meta/pending.md"
+check "SessionEnd skips a script that appends in text mode ('at')" \
+  "end atjournal.jsonl && ! grep -q atjournal.jsonl $H/meta/pending.md"
+check "SessionEnd records a script that reads the journal and writes another file" \
+  "end readwrite.jsonl && grep -q readwrite.jsonl $H/meta/pending.md"
+check "SessionEnd records a write to journal/<date>.md.bak" \
+  "end bakjournal.jsonl && grep -q bakjournal.jsonl $H/meta/pending.md"
+cp "$P/real.jsonl" "$P/subfolder.jsonl" && cp "$P/real.jsonl" "$P/root.jsonl"
+check "SessionEnd records a session in a home-repo subfolder (e.g. a knowledge folder)" \
+  "echo '{\"cwd\":\"$HN/notes/career\",\"transcript_path\":\"$PN/subfolder.jsonl\"}' | $RUN hook-session-end && grep -q subfolder.jsonl $H/meta/pending.md"
+check "SessionEnd skips a session in the home repo itself" \
+  "echo '{\"cwd\":\"$HN\",\"transcript_path\":\"$PN/root.jsonl\"}' | $RUN hook-session-end && ! grep -q root.jsonl $H/meta/pending.md"
+check "SessionEnd records a script that only read the journal" \
+  "end replacejournal.jsonl && grep -q replacejournal.jsonl $H/meta/pending.md"
+printf '\n## other-session 23:59\n- x\n' >> "$H/journal/$TODAY.md"   # another session appends after this one wrote
+check "SessionEnd still counts a variable-path entry after another session appends" \
+  "sed -i.bak '/twostep/d' $H/meta/pending.md && end twostep.jsonl && ! grep -q twostep.jsonl $H/meta/pending.md"
+check "SessionEnd doesn't count another session's heading near a journal command" \
+  "end othersession.jsonl && grep -q othersession.jsonl $H/meta/pending.md"
+check "SessionEnd: a late note to an earlier day's journal doesn't cover the later day" \
+  "end latenote.jsonl && grep -q latenote.jsonl $H/meta/pending.md"
+check "SessionEnd: an edit to an old journal doesn't cover a later day's work" \
+  "end oldjournal.jsonl && grep -q oldjournal.jsonl $H/meta/pending.md"
+check "SessionEnd: a confirmed script journal entry on a later day covers that day" \
+  "end multidayscript.jsonl && ! grep -q multidayscript.jsonl $H/meta/pending.md"
+check "SessionEnd records work on a later day after the session's journal entry" \
+  "end multiday.jsonl && grep -q multiday.jsonl $H/meta/pending.md"
+check "SessionEnd skips a couple of prompts after the journal entry" \
+  "end multidayshort.jsonl && ! grep -q multidayshort.jsonl $H/meta/pending.md"
+check "SessionEnd skips a session whose last prompt is weeks old" \
+  "end stale.jsonl && ! grep -q stale.jsonl $H/meta/pending.md"
+check "SessionEnd records a session whose script only printed the journal" \
+  "end printjournal.jsonl && grep -q printjournal.jsonl $H/meta/pending.md"
+check "SessionEnd records a session that only touched a SQLite -journal file" \
+  "end dbjournal.jsonl && grep -q dbjournal.jsonl $H/meta/pending.md"
+check "SessionEnd: a -journal file command doesn't count as the last journal write" \
+  "end multidaydb.jsonl && grep -q multidaydb.jsonl $H/meta/pending.md"
+check "SessionStart shows pending sessions only in the home repo" \
+  "! start /work/orders-api | grep -q 'without a journal entry' && start $HN | grep -q 'without a journal entry (oldest '"
 mkdir -p "$T/empty/cwd"
 check "hooks exit 0 with no home repo" \
   "cd $T/empty/cwd && out=\$(HOME=$T/empty USERPROFILE=$T/empty $RUN hook-session-start </dev/null) && [ -z \"\$out\" ]"

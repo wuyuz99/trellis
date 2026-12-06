@@ -12,5 +12,5 @@
 ## Resume ("pick X back up", "unpark X")
 
 1. Read the task file. Check the backend's live state, since the base branch may have moved on and PRs may have changed.
-2. Move the line back to `tasks/active.md`, and remove the `Parked` note or mark it as resumed.
+2. Move the line back: **first** add it to `tasks/active.md`, **then** remove it from `tasks/backlog.md`, and remove the `Parked` note or mark it as resumed. Run `home_repo.py status` afterwards: it lists task files that are in neither list. In past use a resume removed the backlog line without adding the active one, and the task dropped out of sight until a review.
 3. Summarize for the user: why the task exists, decisions so far, and the next step.
