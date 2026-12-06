@@ -189,7 +189,9 @@ def cmd_status() -> int:
     # A task file that neither list mentions has dropped out of sight (in use, a resume removed the backlog
     # line without adding the active one). Archived tasks live in tasks/archive/ and aren't checked.
     lists = (read(repo / "tasks" / "active.md") + "\n" + read(repo / "tasks" / "backlog.md")).lower()
+    # Only files shaped like a task (a Ticket: line or a ## Next section), so an adopted repo's tasks/README.md isn't one.
     unlisted = [tf.name for tf in sorted((repo / "tasks").glob("*.md")) if tf.name not in ("active.md", "backlog.md")
+                and re.search(r"(?im)^(ticket:|## next)", read(tf))
                 and not re.search(r"(?<![\w-])" + re.escape(tf.stem.lower()) + r"(?![\w-])", lists)]
     if unlisted:
         print(f"task files in neither active.md nor backlog.md: {', '.join(unlisted)}")
@@ -441,8 +443,13 @@ SHELL_FILE = re.compile(r"(?<![\w.-])((?:tasks|journal|references|meta)/[\w./-]+
 JOURNAL_FILE = re.compile(r"journal/(\d{4}-\d{2}-\d{2})\.md")
 TIMESTAMP = re.compile(r'"timestamp"\s*:\s*"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})[^"]*?(Z|[+-]\d{2}:\d{2})?"')
 SHELL_WRITE = re.compile(r"(?<![<2&])>{1,2}(?!&)|\btee\b|\bsed\s+-i|\b(?:mv|rm|cp)\s|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item")
-# Writes from an inline script (python - <<EOF, python -c, node -e), which have no shell redirect.
-SCRIPT_WRITE = re.compile(r"\.write(?:_text|lines)?\(|\bopen\([^)]*['\"][wax]b?\+?['\"]|\b(?:append|write)File(?:Sync)?\(|\[IO\.File\]::(?:Append|Write)")
+# Writes from an inline script (python - <<EOF, python -c, node -e), which have no shell redirect: opening a
+# file for writing, not any `.write(` (sys.stdout.write of a journal is a read).
+SCRIPT_WRITE = re.compile(r"\bopen\([^)]*['\"][wax]b?\+?['\"]|\.open\(\s*['\"][wax]|\.write_text\(|\b(?:append|write)File(?:Sync)?\("
+                          r"|\[IO\.File\]::(?:Append|Write)")
+# The home repo's journal folder as a path part (journal/…, "journal" in a path join); not app.db-journal or journalctl.
+JOURNAL_REF = re.compile(r"(?<![\w.-])journal(?:/|['\"])")
+SHELL_STATEMENT = re.compile(r"\n|;|&&|\|\|")
 PENDING_MAX_AGE = 7  # days: a session whose last prompt is older than this isn't worth catching up
 
 
@@ -724,7 +731,7 @@ def cmd_hook_session_end() -> int:
     stamps: set[tuple[str, str]] = set()  # (minute, offset) of every record: the dates the session spanned
     journal_writes: set[str] = set()  # dates of journal files the session wrote
     last_write: dt.datetime | None = None  # when it last wrote one
-    script_write = False  # a shell command wrote to a journal through a path the transcript doesn't spell out
+    script_writes: list[dt.datetime | None] = []  # shell writes to a journal whose path the transcript doesn't spell out
     for l in lines:  # one pass, one line in memory at a time
         m = TIMESTAMP.search(l)
         if m:
@@ -743,16 +750,20 @@ def cmd_hook_session_end() -> int:
             if not target:
                 continue
             text, writes = target[0].replace("\\", "/"), target[1]
-            if name in SHELL_TOOLS and SCRIPT_WRITE.search(text):
-                writes = True  # an inline script (python - <<EOF … open(…, "a")) writes without a redirect
+            if name in SHELL_TOOLS:
+                # keep the statements that name the journal and write: a redirect, or an inline script
+                # (python - <<EOF … open(…, "a")) that writes without one
+                text = "\n".join(st for st in SHELL_STATEMENT.split(text)
+                                 if JOURNAL_REF.search(st) and (SHELL_WRITE.search(st) or SCRIPT_WRITE.search(st)))
+                writes = bool(text)
             if not writes:
                 continue  # reading today's journal is not writing one
             found = set(JOURNAL_FILE.findall(text))
-            if not found and name in SHELL_TOOLS and "journal" in text:
-                script_write = True  # e.g. a path built from a variable; checked against the files below
-            if found or name in SHELL_TOOLS and "journal" in text:
+            if found:
                 journal_writes |= found
                 last_write = max(filter(None, (last_write, when)), default=None)
+            elif name in SHELL_TOOLS:
+                script_writes.append(when)  # e.g. a path built from a variable; checked against the files below
     if hasattr(lines, "close"):
         lines.close()
     days = {dt.date.today().isoformat()}
@@ -763,11 +774,12 @@ def cmd_hook_session_end() -> int:
     typed = [t for t in turns if t]
     if typed and max(typed) < dt.datetime.now().astimezone() - dt.timedelta(days=PENDING_MAX_AGE):
         return 0  # e.g. a session from before adoption that ended when its terminal finally closed
-    if script_write and times:
+    if script_writes and times:
         start = min(times).timestamp() - 60  # to the minute
         if any((repo / "journal" / f"{d}.md").is_file() and (repo / "journal" / f"{d}.md").stat().st_mtime >= start
                for d in days):
             journal_writes |= days  # a journal the session spanned changed while it ran
+            last_write = max(filter(None, (last_write, *script_writes)), default=None)
     if journal_writes & days:
         # Covered, unless the session went on to work on a later day: one entry on day 1 of a session
         # that ran for days used to clear all of it.
