@@ -84,12 +84,18 @@ NOW=$("$PY" -c "import datetime as d; print(d.datetime.now().strftime('%Y-%m-%dT
 shell() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"%s"}}]}}\n' "${2:-${TODAY}T10:00:00Z}" "$1"; }
 { for m in "fix it" "ok" "end of session"; do user "$m"; done
   shell "python - <<EOF\\nopen('$HN/journal/$TODAY.md', 'a').write('x')\\nEOF"; } > "$P/scriptjournal.jsonl"
-# (stamped now: the journal file must change within minutes of the command, which the checks below arrange)
+# (stamped now, writing an entry headed export-timeout: the checks below put that heading in today's journal)
 { for m in "fix it" "ok" "end of session"; do user "$m" "${D1}T10:00:00"; done
-  shell "python -c 'import pathlib; (pathlib.Path(R) / \\\"journal\\\" / f\\\"{d}.md\\\").open(\\\"a\\\").write(\\\"x\\\")'" "$NOW"; } > "$P/varjournal.jsonl"
+  shell "python -c 'import pathlib; (pathlib.Path(R) / \\\"journal\\\" / f\\\"{d}.md\\\").open(\\\"a\\\").write(\\\"## export-timeout\\\")'" "$NOW"; } > "$P/varjournal.jsonl"
 # the path in a variable, the write in the next statement (main counted this as journaled)
 { for m in "fix it" "ok" "end of session"; do user "$m" "${D1}T10:00:00"; done
-  shell "J=$HN/journal/$TODAY.md; echo x >> \\\"\$J\\\"" "$NOW"; } > "$P/twostep.jsonl"
+  shell "J=$HN/journal/$TODAY.md; echo '## export-timeout' >> \\\"\$J\\\"" "$NOW"; } > "$P/twostep.jsonl"
+# the same shape, but what it wrote isn't the heading near it (another session's entry): not journaled
+{ for m in "fix it" "ok" "end of session"; do user "$m" "${D1}T10:00:00"; done
+  shell "J=$HN/journal/$TODAY.md; echo '- note' >> \\\"\$J\\\"" "$NOW"; } > "$P/othersession.jsonl"
+# journaled on day 1; on a later day 3 prompts, then a late note added to day 1's journal: the later day is unjournaled
+{ for m in "start" "ok" "park it"; do user "$m" "${D3}T10:00:00"; done; tool Edit "$HN/journal/$D3.md" "${D3}T10:05:00"
+  for m in "back" "fix" "more"; do user "$m" "${D1}T10:00:00"; done; tool Edit "$HN/journal/$D3.md" "${D1}T18:00:00"; } > "$P/latenote.jsonl"
 # reads that look like writes: a listing redirected elsewhere (yesterday, so the journal changed long after it), output to /dev/null
 { for m in "list" "ok" "thanks"; do user "$m" "${D1}T10:00:00"; done
   shell "ls $HN/journal/ > list.txt" "${D1}T10:05:00"; } > "$P/lsjournal.jsonl"
@@ -103,6 +109,12 @@ shell() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assist
   shell "cp /tmp/entry.md $HN/journal/$TODAY.md"; } > "$P/cpjournal.jsonl"
 { for m in "show" "ok" "thanks"; do user "$m"; done
   shell "python -c \\\"print(open('$HN/journal/$TODAY.md').read().replace('-', 'x'))\\\""; } > "$P/replacejournal.jsonl"
+# an inline script in text-append mode; one that reads the journal and writes elsewhere; a .md.bak next to it
+{ for m in "end of session" "ok" "thanks"; do user "$m"; done
+  shell "python - <<EOF\\nopen('$HN/journal/$TODAY.md', 'at').write('x')\\nEOF"; } > "$P/atjournal.jsonl"
+{ for m in "back up" "ok" "thanks"; do user "$m"; done
+  shell "python - <<EOF\\nwith open('$HN/journal/$TODAY.md') as f, open('out.txt', 'w') as g: g.write(f.read())\\nEOF"; } > "$P/readwrite.jsonl"
+{ for m in "back up" "ok" "thanks"; do user "$m"; done; shell "echo hi >> $HN/journal/$TODAY.md.bak"; } > "$P/bakjournal.jsonl"
 # journaled on day 1 of a long session, then 3 prompts on a later day (#9)
 { for m in "start" "ok" "park it"; do user "$m" "${D3}T10:00:00"; done; tool Edit "$HN/journal/$D3.md" "${D3}T10:05:00"
   for m in "back again" "fix more" "and more"; do user "$m" "${D1}T10:00:00"; done; } > "$P/multiday.jsonl"
@@ -123,7 +135,7 @@ shell() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assist
 # journaled on day 1; on a later day 3 prompts, then a script journal entry through a variable path: covered
 { for m in "start" "ok" "park it"; do user "$m" "${D3}T10:00:00"; done; tool Edit "$HN/journal/$D3.md" "${D3}T10:05:00"
   for m in "back" "fix" "more"; do user "$m" "${D1}T10:00:00"; done
-  shell "python -c 'open(os.path.join(R, \\\"journal\\\", d + \\\".md\\\"), \\\"a\\\").write(\\\"x\\\")'" "$NOW"
+  shell "python -c 'open(os.path.join(R, \\\"journal\\\", d + \\\".md\\\"), \\\"a\\\").write(\\\"## export-timeout\\\")'" "$NOW"
   user "thanks" "$NOW"; } > "$P/multidayscript.jsonl"
 { user "x"; tool Read "${HN}-workspace/iteration-1/sibling.md"; tool Read "$HN/tasks/active.md"; } > "$P/sibling.jsonl"
 
@@ -188,11 +200,26 @@ check "SessionEnd records a journal read sent to /dev/null" \
   "end devnulljournal.jsonl && grep -q devnulljournal.jsonl $H/meta/pending.md"
 check "SessionEnd skips a session that copied its entry into the journal" \
   "end cpjournal.jsonl && ! grep -q cpjournal.jsonl $H/meta/pending.md"
+check "SessionEnd skips a script that appends in text mode ('at')" \
+  "end atjournal.jsonl && ! grep -q atjournal.jsonl $H/meta/pending.md"
+check "SessionEnd records a script that reads the journal and writes another file" \
+  "end readwrite.jsonl && grep -q readwrite.jsonl $H/meta/pending.md"
+check "SessionEnd records a write to journal/<date>.md.bak" \
+  "end bakjournal.jsonl && grep -q bakjournal.jsonl $H/meta/pending.md"
+cp "$P/real.jsonl" "$P/subfolder.jsonl" && cp "$P/real.jsonl" "$P/root.jsonl"
+check "SessionEnd records a session in a home-repo subfolder (e.g. a knowledge folder)" \
+  "echo '{\"cwd\":\"$HN/notes/career\",\"transcript_path\":\"$PN/subfolder.jsonl\"}' | $RUN hook-session-end && grep -q subfolder.jsonl $H/meta/pending.md"
+check "SessionEnd skips a session in the home repo itself" \
+  "echo '{\"cwd\":\"$HN\",\"transcript_path\":\"$PN/root.jsonl\"}' | $RUN hook-session-end && ! grep -q root.jsonl $H/meta/pending.md"
 check "SessionEnd records a script that only read the journal" \
   "end replacejournal.jsonl && grep -q replacejournal.jsonl $H/meta/pending.md"
 printf '\n## other-session 23:59\n- x\n' >> "$H/journal/$TODAY.md"   # another session appends after this one wrote
 check "SessionEnd still counts a variable-path entry after another session appends" \
   "sed -i.bak '/twostep/d' $H/meta/pending.md && end twostep.jsonl && ! grep -q twostep.jsonl $H/meta/pending.md"
+check "SessionEnd doesn't count another session's heading near a journal command" \
+  "end othersession.jsonl && grep -q othersession.jsonl $H/meta/pending.md"
+check "SessionEnd: a late note to an earlier day's journal doesn't cover the later day" \
+  "end latenote.jsonl && grep -q latenote.jsonl $H/meta/pending.md"
 check "SessionEnd: an edit to an old journal doesn't cover a later day's work" \
   "end oldjournal.jsonl && grep -q oldjournal.jsonl $H/meta/pending.md"
 check "SessionEnd: a confirmed script journal entry on a later day covers that day" \
