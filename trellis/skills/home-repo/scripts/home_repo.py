@@ -443,13 +443,30 @@ SHELL_FILE = re.compile(r"(?<![\w.-])((?:tasks|journal|references|meta)/[\w./-]+
 JOURNAL_FILE = re.compile(r"journal/(\d{4}-\d{2}-\d{2})\.md")
 TIMESTAMP = re.compile(r'"timestamp"\s*:\s*"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})[^"]*?(Z|[+-]\d{2}:\d{2})?"')
 SHELL_WRITE = re.compile(r"(?<![<2&])>{1,2}(?!&)|\btee\b|\bsed\s+-i|\b(?:mv|rm|cp)\s|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item")
+# SessionEnd: did a shell command write a journal entry? Shell is the hard case (file tools name their file).
 # Writes from an inline script (python - <<EOF, python -c, node -e), which have no shell redirect: opening a
-# file for writing, not any `.write(` (sys.stdout.write of a journal is a read).
-SCRIPT_WRITE = re.compile(r"\bopen\([^)]*['\"][wax]b?\+?['\"]|\.open\(\s*['\"][wax]|\.write_text\(|\b(?:append|write)File(?:Sync)?\("
-                          r"|\[IO\.File\]::(?:Append|Write)")
+# file for writing, not any `.write(` (sys.stdout.write of a journal is a read). `.*?` because the path
+# argument may hold parentheses: open(os.path.join(R, "journal", d + ".md"), "a").
+# The mode must be open()'s own argument (one level of nested parentheses allowed in the path), so
+# open(j).read().replace('-', 'x') is a read.
+SCRIPT_WRITE = re.compile(r"\bopen\((?:[^()]|\([^()]*\))*?,\s*(?:mode\s*=\s*)?['\"][wax]b?\+?['\"]"
+                          r"|\.open\(\s*['\"][wax]b?\+?['\"]|\.write_text\("
+                          r"|\b(?:append|write)File(?:Sync)?\(|\[IO\.File\]::(?:Append|Write)")
+# Shell writes: a redirect (not 2> or >/dev/null), tee, sed -i, PowerShell's content cmdlets, a copy or move.
+SHELL_WRITE_ANY = re.compile(r"(?<![<&\d>-])>{1,2}(?!&)(?!\s*/dev/null)|\btee\b|\bsed\s+-i|Set-Content|Add-Content|Out-File"
+                             r"|\b(?:cp|mv)\s|Copy-Item|Move-Item")
+# Certain: the write's own target is a dated journal file (> journal/D.md, tee -a journal/D.md, Add-Content …,
+# or a copy/move whose last argument is one).
+JOURNAL_DATED = r"[^\s\"'<>|;&]*journal/(\d{4}-\d{2}-\d{2})\.md"
+SHELL_TO_JOURNAL = re.compile(r"(?<![<&\d-])>{1,2}\s*[\"']?" + JOURNAL_DATED
+                              + r"|(?:\btee\b(?:\s+-a)?|Add-Content|Set-Content|Out-File)(?:\s+-\w+)*\s+[\"']?" + JOURNAL_DATED
+                              + r"|(?:\b(?:cp|mv)\b|Copy-Item|Move-Item).*\s[\"']?" + JOURNAL_DATED + r"[\"']?\s*$")
 # The home repo's journal folder as a path part (journal/…, "journal" in a path join); not app.db-journal or journalctl.
 JOURNAL_REF = re.compile(r"(?<![\w.-])journal(?:/|['\"])")
 SHELL_STATEMENT = re.compile(r"\n|;|&&|\|\|")
+# A maybe-write counts if a journal entry heading (`## <task> HH:MM`) is stamped this close to the command.
+ENTRY_HEADING = re.compile(r"(?m)^##\s.*?\b(\d{1,2}):(\d{2})\b")
+ENTRY_WINDOW = dt.timedelta(minutes=10)
 PENDING_MAX_AGE = 7  # days: a session whose last prompt is older than this isn't worth catching up
 
 
@@ -729,9 +746,8 @@ def cmd_hook_session_end() -> int:
 
     turns: list[dt.datetime | None] = []  # prompts the user typed (tool results are also "user" records)
     stamps: set[tuple[str, str]] = set()  # (minute, offset) of every record: the dates the session spanned
-    journal_writes: set[str] = set()  # dates of journal files the session wrote
-    last_write: dt.datetime | None = None  # when it last wrote one
-    script_writes: list[dt.datetime | None] = []  # shell writes to a journal whose path the transcript doesn't spell out
+    writes_seen: list[tuple[str, dt.datetime | None]] = []  # (journal date, when): writes the transcript shows
+    candidates: list[dt.datetime] = []  # shell commands that may have written one (checked against the files below)
     for l in lines:  # one pass, one line in memory at a time
         m = TIMESTAMP.search(l)
         if m:
@@ -749,21 +765,24 @@ def cmd_hook_session_end() -> int:
             target = _tool_target(name, inp)
             if not target:
                 continue
-            text, writes = target[0].replace("\\", "/"), target[1]
-            if name in SHELL_TOOLS:
-                # keep the statements that name the journal and write: a redirect, or an inline script
-                # (python - <<EOF … open(…, "a")) that writes without one
-                text = "\n".join(st for st in SHELL_STATEMENT.split(text)
-                                 if JOURNAL_REF.search(st) and (SHELL_WRITE.search(st) or SCRIPT_WRITE.search(st)))
-                writes = bool(text)
-            if not writes:
-                continue  # reading today's journal is not writing one
-            found = set(JOURNAL_FILE.findall(text))
-            if found:
-                journal_writes |= found
-                last_write = max(filter(None, (last_write, when)), default=None)
-            elif name in SHELL_TOOLS:
-                script_writes.append(when)  # e.g. a path built from a variable; checked against the files below
+            text = target[0].replace("\\", "/")
+            if name not in SHELL_TOOLS:
+                if target[1]:  # reading today's journal is not writing one
+                    writes_seen += [(d, when) for d in JOURNAL_FILE.findall(text)]
+                continue
+            # Certain: a statement writes to a dated journal path itself, by redirect/tee/cmdlet or an inline
+            # script that opens it for writing.
+            dated = set()
+            for st in SHELL_STATEMENT.split(text):
+                dated |= {g for m2 in SHELL_TO_JOURNAL.finditer(st) for g in m2.groups() if g}
+                if SCRIPT_WRITE.search(st):
+                    dated |= set(JOURNAL_FILE.findall(st))
+            if dated:
+                writes_seen += [(d, when) for d in dated]
+            elif when and JOURNAL_REF.search(text) and (SHELL_WRITE_ANY.search(text) or SCRIPT_WRITE.search(text)):
+                # Maybe: names the journal and writes something, e.g. a path in a variable
+                # (J=…/journal/$d.md; echo … >> "$J") or built in a script.
+                candidates.append(when)
     if hasattr(lines, "close"):
         lines.close()
     days = {dt.date.today().isoformat()}
@@ -774,13 +793,24 @@ def cmd_hook_session_end() -> int:
     typed = [t for t in turns if t]
     if typed and max(typed) < dt.datetime.now().astimezone() - dt.timedelta(days=PENDING_MAX_AGE):
         return 0  # e.g. a session from before adoption that ended when its terminal finally closed
-    if script_writes and times:
-        start = min(times).timestamp() - 60  # to the minute
-        if any((repo / "journal" / f"{d}.md").is_file() and (repo / "journal" / f"{d}.md").stat().st_mtime >= start
-               for d in days):
-            journal_writes |= days  # a journal the session spanned changed while it ran
-            last_write = max(filter(None, (last_write, *script_writes)), default=None)
-    if journal_writes & days:
+    # A maybe-write counts if a spanned day's journal has an entry heading stamped within minutes of that command.
+    # The content, not the file's change time: the day's journal is shared, and other sessions (or a pull) keep
+    # appending to it after this one wrote.
+    if candidates:
+        stamped = []
+        for d in days:
+            for hh, mm in ENTRY_HEADING.findall(read(repo / "journal" / f"{d}.md")):
+                try:
+                    stamped.append((d, dt.datetime.fromisoformat(f"{d}T{int(hh):02d}:{mm}").astimezone()))
+                except ValueError:
+                    pass
+        writes_seen += [(d, w) for w in candidates for d, t in stamped if abs(t - w) <= ENTRY_WINDOW]
+    # Only entries for days the session spanned count, and only they move the last-write time (fixing an old
+    # journal's typo late in a session doesn't cover that day's work).
+    spanned = [(d, w) for d, w in writes_seen if d in days]
+    journal_writes = {d for d, _ in spanned}
+    last_write = max((w for _, w in spanned if w), default=None)
+    if journal_writes:
         # Covered, unless the session went on to work on a later day: one entry on day 1 of a session
         # that ran for days used to clear all of it.
         after = [t for t in typed if last_write and t > last_write and t.date() > last_write.date()]
