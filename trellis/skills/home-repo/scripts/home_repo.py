@@ -30,6 +30,7 @@ Append --agent codex|gemini|other outside Claude Code (transcript metrics are th
 from __future__ import annotations
 
 import datetime as dt
+import ipaddress
 import json
 import os
 import re
@@ -63,7 +64,7 @@ PASSWORD_RX = re.compile(r"(?i)\b(?:password|passwd|passphrase|pwd)\s*(?:is\s+|[
 TOKEN_RX = re.compile(r"(?i)\b(?:secret|api[_-]?key|access[_-]?key|token)\s*[:=]\s*['\"`]?([^\s'\"`<>]{8,})")
 # IPv4 not inside a longer dotted number (1.2.3.4.5 is a build), not after version/build words, not loopback or
 # unspecified. Private ranges count: staging addresses reached the notes twice.
-IPV4_RX = re.compile(r"(?<![\w.])((?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3})(?![\w.]*\d)(?!\.\w)")
+IPV4_RX = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w.]*\d|\.\w)")
 VERSION_CONTEXT = re.compile(r"(?i)(?:\bv|\bver(?:sion)?|\bbuild|\brelease|\bbuild[-_ ]?(?:no|number)|\bos|\bfirmware|\bkb)[\s:=#-]*$")
 PLACEHOLDER_WORDS = {"required", "protected", "prompt", "prompted", "needed", "manager", "redacted", "hidden",
                      "changeme", "placeholder", "example", "unknown", "missing", "expired", "optional", "reset"}
@@ -71,13 +72,12 @@ PLACEHOLDER_WORDS = {"required", "protected", "prompt", "prompted", "needed", "m
 
 def _real_value(v: str) -> bool:
     v = v.strip(".,;:)]}")
-    return bool(v) and v[0] not in "$%{[(*" and v.lower() not in PLACEHOLDER_WORDS and set(v) != {"*"} \
-        and not re.fullmatch(r"x+|\.+|_+", v, re.I)
+    return bool(v) and v[0] not in "$%{[(*" and v.lower() not in PLACEHOLDER_WORDS and not re.fullmatch(r"x+|_+", v, re.I)
 
 
 def find_secrets(line: str) -> list[tuple[str, str]]:
     """(label, matched text) for each likely secret, credential or IP address in one line of notes."""
-    out = [(label, m.group(0)) for rx, label in SECRET_PATTERNS for m in [rx.search(line)] if m]
+    out = [(label, m.group(0)) for rx, label in SECRET_PATTERNS if (m := rx.search(line))]
     for m in PASSWORD_RX.finditer(line):
         if _real_value(m.group(1)):
             out.append(("password", m.group(1)))
@@ -86,10 +86,13 @@ def find_secrets(line: str) -> list[tuple[str, str]]:
         if _real_value(v) and re.search(r"[A-Za-z]", v) and re.search(r"\d", v) and not re.fullmatch(r"[vV]?[\d.\-+]+[a-z]?", v):
             out.append(("credential assignment", v))
     for m in IPV4_RX.finditer(line):
-        ip = m.group(1)
-        if ip.startswith(("127.", "0.")) or ip == "255.255.255.255" or VERSION_CONTEXT.search(line[:m.start()]):
+        try:
+            ip = ipaddress.IPv4Address(m.group(1))
+        except ValueError:  # an octet over 255: not an address
             continue
-        out.append(("IP address", ip))
+        if ip.is_loopback or ip.packed[0] == 0 or ip.is_reserved or VERSION_CONTEXT.search(line[:m.start()]):
+            continue
+        out.append(("IP address", m.group(1)))
     return out
 
 
@@ -161,6 +164,15 @@ def git(repo: Path, *args: str, check: bool = False) -> str:
     if check and r.returncode != 0:
         raise RuntimeError(r.stderr.strip())
     return r.stdout
+
+
+def git_toplevel(path: Path) -> Path | None:
+    """The top folder of the git repo containing path, or None (works for any folder, unlike git())."""
+    if not path.is_dir():
+        return None
+    top = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True,
+                         text=True, encoding="utf-8", errors="replace")
+    return Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else None
 
 
 def read(p: Path) -> str:
@@ -284,20 +296,24 @@ def cmd_status() -> int:
     return 0
 
 
-def secret_findings(diff: str, path: str = "") -> list[str]:
-    """POSSIBLE SECRET lines for the added lines of a -U0 diff (or, with path, a whole file's text)."""
-    found, current = [], path
+def added_lines(diff: str):
+    """(file, line) for each added line of a -U0 diff."""
+    current = ""
     for line in diff.splitlines():
-        if not path:
-            if line.startswith("+++ "):
-                current = line[6:] if line.startswith("+++ b/") else line[4:]
-                continue
-            if not line.startswith("+"):
-                continue
-            line = line[1:]
-        for label, hit in find_secrets(line):
-            found.append(f"POSSIBLE SECRET ({label}) in {current}: {mask(hit)}")
-    return found
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else line[4:]
+        elif line.startswith("+"):
+            yield current, line[1:]
+
+
+def secret_findings(lines) -> list[str]:
+    """POSSIBLE SECRET lines (masked) for (file, line) pairs."""
+    return [f"POSSIBLE SECRET ({label}) in {name}: {mask(hit)}"
+            for name, line in lines for label, hit in find_secrets(line)]
+
+
+def file_lines(f: Path, name: str):
+    return ((name, line) for line in read(f).splitlines())
 
 
 def cmd_check_notes(args: list[str]) -> int:
@@ -308,18 +324,20 @@ def cmd_check_notes(args: list[str]) -> int:
     if args:
         for a in args:
             f = Path(a).expanduser()
-            f = f if f.is_absolute() else (repo / f if (repo / f).exists() else Path.cwd() / f)
+            if not f.is_absolute():
+                f = repo / f if (repo / f).exists() else Path.cwd() / f
             if not f.is_file():
                 print(f"check-notes: no such file: {a}", file=sys.stderr)
                 return 1
-            rel = f.resolve().relative_to(repo.resolve()).as_posix() if _inside(f, repo) else str(f)
-            findings += secret_findings(read(f), rel)
+            f = f.resolve()
+            rel = f.relative_to(repo.resolve()).as_posix() if _inside(f, repo) else str(f)
+            findings += secret_findings(file_lines(f, rel))
     elif is_git_repo(repo):
         if git(repo, "rev-parse", "--verify", "HEAD").strip():
-            findings += secret_findings(git(repo, "diff", "HEAD", "-U0", "--no-color"))
+            findings += secret_findings(added_lines(git(repo, "diff", "HEAD", "-U0", "--no-color")))
         for rel in git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0"):
             if rel and rel.endswith(".md"):
-                findings += secret_findings(read(repo / rel), rel)
+                findings += secret_findings(file_lines(repo / rel, rel))
     if findings:
         print("check-notes found likely secrets or addresses; remove them from the notes now (keep a pointer such as "
               "\"in the password manager\" instead), then re-run:")
@@ -338,9 +356,7 @@ def cmd_check_commit(args: list[str]) -> int:
     if args and not repo.is_absolute() and not repo.exists() and locate():
         repo = locate() / repo
     if args:
-        top = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True,
-                             text=True, encoding="utf-8", errors="replace") if repo.is_dir() else None
-        repo = Path(top.stdout.strip()) if top and top.returncode == 0 and top.stdout.strip() else repo.resolve()
+        repo = git_toplevel(repo) or repo.resolve()
     if not is_git_repo(repo):
         print(f"check-commit: {repo} is not a git repository; nothing to check")
         return 1
@@ -373,7 +389,7 @@ def cmd_check_commit(args: list[str]) -> int:
             elif before >= 10 and after < before / 2:
                 findings.append(f"SHRANK: {label} ({before} -> {after} lines)")
 
-    findings += secret_findings(git(repo, "diff", "--cached", "-U0"))
+    findings += secret_findings(added_lines(git(repo, "diff", "--cached", "-U0")))
 
     if findings:
         print("check-commit found problems; do not commit until the user confirms:")
@@ -441,11 +457,8 @@ def parse_lesson_line(raw: str) -> dict:
 
 
 def current_repo_name(cwd: Path) -> str | None:
-    top = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"], capture_output=True,
-                         text=True, encoding="utf-8", errors="replace")
-    if top.returncode == 0 and top.stdout.strip():
-        return Path(top.stdout.strip()).name.lower()
-    return None
+    top = git_toplevel(cwd)
+    return top.name.lower() if top else None
 
 
 def lessons_for(repo: Path, cwd: Path) -> list[dict]:
@@ -1226,23 +1239,23 @@ def _claude_settings(cwd: Path) -> list[tuple[Path, dict]]:
     """Claude Code settings files that apply here, lowest precedence first (user, then project, then local).
     Managed settings aren't read; doctor says so when it matters."""
     roots = [cwd]
-    top = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    if top.returncode == 0 and top.stdout.strip() and Path(top.stdout.strip()).resolve() != cwd.resolve():
-        roots.append(Path(top.stdout.strip()))
+    top = git_toplevel(cwd)
+    if top and top.resolve() != cwd.resolve():
+        roots.append(top)
     files = [Path.home() / ".claude" / "settings.json"]
     for name in ("settings.json", "settings.local.json"):
         files += [r / ".claude" / name for r in reversed(roots)]
     out, seen = [], set()
     for f in files:
-        key = str(f.resolve()) if f.exists() else str(f)
-        if f.is_file() and key not in seen:
-            seen.add(key)
-            try:
-                data = json.loads(f.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if isinstance(data, dict):
-                out.append((f, data))
+        if not f.is_file() or f.resolve() in seen:
+            continue
+        seen.add(f.resolve())
+        try:
+            data = json.loads(read(f))
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            out.append((f, data))
     return out
 
 
@@ -1281,8 +1294,8 @@ def sandbox_report(repo: Path, cwd: Path) -> tuple[str, str] | None:
                 allowed += [(x, False) for x in fs["allowWrite"] if isinstance(x, str)]
         perms = data.get("permissions")
         if isinstance(perms, dict) and isinstance(perms.get("allow"), list):
-            allowed += [(m.group(1), True) for x in perms["allow"] if isinstance(x, str)
-                        for m in [re.fullmatch(r"Edit\((.+)\)", x.strip())] if m]
+            allowed += [(m.group(1), True) for x in perms["allow"]
+                        if isinstance(x, str) and (m := re.fullmatch(r"Edit\((.+)\)", x.strip()))]
     if not enabled:
         return None
     if _inside(cwd, repo):

@@ -5,7 +5,7 @@ Journaling is the routine people forget most. Do it quickly, and draft it yourse
 1. **Get the time** from `home_repo.py now`.
 2. **Draft from the session itself.** What was worked on, decisions made, problems hit, and where things stand. Write 1–10 bullets, each something a future session would want to know. Skip routine actions ("ran tests").
 3. **Append** to `journal/YYYY-MM-DD.md` (create it with `# YYYY-MM-DD` if it's missing) under `## <task or "misc"> HH:MM`. Append only; other sessions may be writing too.
-   Then run `home_repo.py check-notes <files you wrote>` (journal, task file, lessons) and remove what it flags (`capture.md`).
+   Then run `home_repo.py check-notes <files you wrote>` and remove what it flags (`capture.md`).
 4. **Update the task file's `## Next`** if a task was worked on. This is what the next session will read first.
 5. **Lessons:** if something reusable came up (a gotcha, a command that worked), add it to `references/lessons.md` (format: `references/knowledge.md`). Search first and reinforce a match rather than duplicating it. If a recalled lesson (from the session-start note) helped this session, reinforce it too.
 6. **Standing rules:** if the user stated a rule this session ("don't X without my approval", "from now on…"), offer to save it (`capture.md` placement). `home_repo.py rules 1` lists candidates.

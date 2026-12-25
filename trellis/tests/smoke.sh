@@ -37,11 +37,13 @@ rm -f "$H/tasks/lost-task.md" "$H/tasks/README.md"
 check "status counts open review proposals, not resolved ones" \
   "cp $H/meta/pattern-log.md $T/pl.bak && printf -- '- Open (review): promotions: a\n- Open (review): close: b\n- Resolved (review): demotions: c -> declined\n' >> $H/meta/pattern-log.md && $RUN status | grep -qx 'open review proposals: 2 (see meta/pattern-log.md)'"
 cp "$T/pl.bak" "$H/meta/pattern-log.md" 2>/dev/null
-notes_blocks() { local out; out=$($RUN check-notes "$@"); [ $? = 2 ] && printf '%s\n' "$out" | grep -qF -- "$1"; }
+# check-notes FILE must exit 2 and name the finding; extra arguments are text the output must NOT contain (masking)
+notes_blocks() { local out; out=$($RUN check-notes "$1"); [ $? = 2 ] && printf '%s\n' "$out" | grep -qF -- "$2" || return 1
+  shift 2; for leak in "$@"; do printf '%s\n' "$out" | grep -qF -- "$leak" && return 1; done; return 0; }
 check "check-notes flags a staging IP in a note just written, masked" \
-  "printf -- '- staging box: 10.20.30.40\n' > $H/tasks/n1.md && out=\$($RUN check-notes tasks/n1.md); [ \$? = 2 ] && echo \"\$out\" | grep -qF 'IP address' && ! echo \"\$out\" | grep -qF '10.20.30.40'"
+  "printf -- '- staging box: 10.20.30.40\n' > $H/tasks/n1.md && notes_blocks tasks/n1.md 'IP address' 10.20.30.40"
 check "check-notes flags a sudo password" \
-  "printf -- '- sudo password is hunter22!\n' > $H/tasks/n1.md && $RUN check-notes tasks/n1.md | grep -qF '(password)'"
+  "printf -- '- sudo password is hunter22!\n' > $H/tasks/n1.md && notes_blocks tasks/n1.md '(password)' hunter22"
 check "check-notes passes build numbers, versions and loopback" \
   "printf -- '- Windows build 10.0.26300.1234, release v2.10.0.1, token: 20261224.1, 127.0.0.1:8080, password: required\n' > $H/tasks/n1.md && $RUN check-notes tasks/n1.md | grep -qx 'check-notes: ok'"
 check "check-notes with no files scans uncommitted notes" \

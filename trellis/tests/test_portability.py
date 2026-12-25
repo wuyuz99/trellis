@@ -34,9 +34,11 @@ class PortabilityTest(unittest.TestCase):
         self.env.update(HOME=str(self.home), USERPROFILE=str(self.home))
 
     def config(self, relative, path):
-        p = self.home / relative
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps({"path": str(path)}), encoding="utf-8")
+        self.settings(self.home / relative, {"path": str(path)})
+
+    def settings(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
 
     def run_helper(self, *args):
         return subprocess.run([sys.executable, str(self.skill / "scripts/home_repo.py"), *args],
@@ -139,10 +141,6 @@ class PortabilityTest(unittest.TestCase):
         self.assertIn("SKILL.md missing", result.stdout)
         self.assertIn("nested copy", result.stdout)
         self.assertIn("routines/ missing", result.stdout)
-
-    def settings(self, path, data):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data), encoding="utf-8")
 
     def test_doctor_checks_sandbox_write_access(self):
         self.config(".config/trellis/home-repo.json", self.repo)

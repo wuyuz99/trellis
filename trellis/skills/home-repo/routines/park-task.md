@@ -5,7 +5,7 @@
 ## Park ("park this", "put X on hold", "blocked on Y")
 
 1. Update the task file's `## Next` with exactly where things stand, and add `Parked <date>: <reason / what it's waiting on>`.
-   Then run `home_repo.py check-notes <files you wrote>` (the task file): a blocked task's notes often quote the failing host or command. Remove what it flags (`capture.md`).
+   Then run `home_repo.py check-notes <files you wrote>` and remove what it flags (`capture.md`).
 2. Leave the task file and the backend workspace in place. Parking isn't closing.
 3. Move the line from `tasks/active.md` to the top of `tasks/backlog.md`: `- **<task>** [parked]: <why parked>. File: tasks/<task>.md`.
 4. Journal: `## <task> HH:MM` with "parked; <reason>".
