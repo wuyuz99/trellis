@@ -16,6 +16,8 @@ Usage:
                                       plus lesson reinforcement counts from git history
   home_repo.py journal-expire [WEEKS] list journal files older than WEEKS (default 6) whose tasks are all closed
   home_repo.py rules [DAYS]           standing rules the user stated in recent sessions (default 14 days): capture candidates
+  home_repo.py auto-memory [--all]    Claude auto-memory "project" entries (decisions) in folders of repos with open
+                                      tasks, to move into task files (--all: every folder)
   home_repo.py hook-session-start     (hook) print a short context note for a new session
   home_repo.py hook-session-end       (hook) record an unjournaled session in meta/pending.md
   home_repo.py context                print task pointers and lessons without hook input
@@ -671,6 +673,13 @@ def cmd_context() -> int:
     return print_context({"session_id": dt.date.today().isoformat()})
 
 
+def task_repos(tf: Path) -> set[str]:
+    """Lower-cased repo names on a task file's "Repos:" line (in its first 4 lines)."""
+    head = "\n".join(read(tf).splitlines()[:4]).lower()
+    m = re.search(r"repos:\s*([^\n(|]+)", head)
+    return {n.strip(" `").lower() for n in m.group(1).split(",") if n.strip(" `")} if m else set()
+
+
 def _inside(path: Path, root: Path) -> bool:
     """Whether path is root or under it (resolved, so aliases and relative paths compare equal)."""
     try:
@@ -691,7 +700,9 @@ def print_context(data: dict) -> int:
     # match task "api" in /work/orders-api). Three tiers, strongest first:
     # - named: a component is the task name (the workspace is named after the task).
     # - parent: a component is the task name plus "-<suffix>" (a sub-workspace such as
-    #   export-timeout-review). Only for names of 2+ words, so task "api" doesn't claim api-gateway.
+    #   export-timeout-review) or "<prefix>-" plus the task name (worktree tools name a workspace
+    #   <repo>-<task>; the pointer missed every one). Only for names of 2+ words, so task "api" doesn't
+    #   claim api-gateway or orders-api.
     # - by_repo: the task's "Repos:" line lists a component. Weak: most tasks share a repo, and a list of
     #   several was never the right one in use (0 of 3), so name it only when it is the only match.
     named, parent, by_repo = [], [], []
@@ -703,20 +714,22 @@ def print_context(data: dict) -> int:
         if stem in cwd_parts:
             named.append(rel)
             continue
-        if "-" in stem and any(p.startswith(stem + "-") for p in cwd_parts):
+        if "-" in stem and any(p.startswith(stem + "-") or p.endswith("-" + stem) for p in cwd_parts):
             parent.append((len(stem), rel))
             continue
-        head = "\n".join(read(tf).splitlines()[:4]).lower()
-        m = re.search(r"repos:\s*([^\n(|]+)", head)
-        if m and {n.strip(" `").lower() for n in m.group(1).split(",") if n.strip()} & cwd_parts:
+        if task_repos(tf) & cwd_parts:
             by_repo.append(rel)
+    # Built-in memory prompts the agent to save decisions mid-task, when this skill isn't loaded, so they
+    # landed in per-directory auto-memory (3 in 6 days; a review found 12 waiting). Say where they go.
+    record = "Record its decisions and gotchas there (## Decisions, ## Gotchas), not in built-in memory."
     if named:
-        lines.append(f"[home-repo] This directory is task {', '.join(named[:3])}. Read it before starting work.")
+        lines.append(f"[home-repo] This directory is task {', '.join(named[:3])}. Read it before starting work. {record}")
     elif parent:
         best = max(parent)[1]  # the longest name: export-timeout-fix beats export-timeout
-        lines.append(f"[home-repo] This directory looks like part of task {best} (named after it). Read it before starting work.")
+        lines.append(f"[home-repo] This directory looks like part of task {best} (named after it). "
+                     f"Read it before starting work. {record}")
     elif len(by_repo) == 1:
-        lines.append(f"[home-repo] Open task in this repo: {by_repo[0]}. Read it if this session is for it.")
+        lines.append(f"[home-repo] Open task in this repo: {by_repo[0]}. If this session is for it, read it first. {record}")
 
     recalled = lessons_for(repo, cwd)
     if recalled:
@@ -1026,6 +1039,62 @@ def cmd_rules(args: list[str]) -> int:
     return 0
 
 
+def _slug(name: str) -> str:
+    """A name as it appears in Claude's project folder names (every non-alphanumeric becomes '-')."""
+    return re.sub(r"[^a-z0-9]", "-", name.lower())
+
+
+def _frontmatter(text: str) -> dict:
+    m = re.match(r"---\s*\n(.*?)\n---", text, re.S)
+    out = {}
+    for key in ("name", "description", "type"):
+        f = re.search(rf"(?m)^\s*{key}:\s*(.+?)\s*$", m.group(1)) if m else None
+        if f:
+            out[key] = f.group(1).strip("'\"")
+    return out
+
+
+def cmd_auto_memory(args: list[str]) -> int:
+    """Claude auto-memory entries that look like task decisions, matched to the open tasks they may belong to."""
+    if AGENT != "claude":
+        print(f"{AGENT_NAMES[AGENT]} has no Claude auto-memory to sweep; use the agent's own memory tools, if any.")
+        return 0
+    repo = require_repo()
+    show_all = "--all" in args
+    # names that identify a task's folders: the task's own name (its workspace) and the repos it lists
+    tasks: dict[str, set[str]] = {}
+    for tf in sorted((repo / "tasks").glob("*.md")):
+        if tf.name not in ("active.md", "backlog.md"):
+            tasks[tf.stem] = {_slug(tf.stem)} | {_slug(r) for r in task_repos(tf)}
+    projects = Path.home() / ".claude" / "projects"
+    shown = hidden = hidden_dirs = 0
+    for mem in sorted(projects.glob("*/memory")) if projects.is_dir() else []:
+        folder = mem.parent.name.lower()
+        entries = []
+        for f in sorted(mem.glob("*.md")):
+            if f.name == "MEMORY.md":
+                continue
+            fm = _frontmatter(read(f))
+            if fm.get("type") == "project":
+                day = dt.date.fromtimestamp(f.stat().st_mtime).isoformat()
+                entries.append(f"  - {fm.get('name', f.stem)}: {fm.get('description', '')[:160]}  ({f.name}, {day})")
+        if not entries:
+            continue
+        matched = [t for t, names in tasks.items() if any(folder == n or folder.endswith("-" + n) for n in names)]
+        if not matched and not show_all:
+            hidden, hidden_dirs = hidden + len(entries), hidden_dirs + 1
+            continue
+        shown += len(entries)
+        print(f"{mem}  ({'open tasks: ' + ', '.join(matched) if matched else 'no open task'})")
+        print("\n".join(entries))
+    print(f"{shown} project entr{'y' if shown == 1 else 'ies'} listed. Offer to move each one under an open task into "
+          "that task file (## Decisions or ## Gotchas), then delete the memory file and its MEMORY.md line. Entries "
+          "with no open task stay, unless they hold cross-project facts (references/).")
+    if hidden:
+        print(f"{hidden} more in {hidden_dirs} folder(s) with no open task (auto-memory --all).")
+    return 0
+
+
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SKILL_REF = re.compile(r"\b(?:routines|references|templates)/[\w.-]+\.md\b")
 # Files the routines name that live in the user's home repo, not in this skill folder.
@@ -1120,7 +1189,7 @@ if __name__ == "__main__":
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     ARG_COMMANDS = {"lessons": cmd_lessons, "usage": cmd_usage, "journal-expire": cmd_journal_expire,
-                    "rules": cmd_rules, "check-commit": cmd_check_commit, "wiki-status": cmd_wiki_status}
+                    "rules": cmd_rules, "auto-memory": cmd_auto_memory, "check-commit": cmd_check_commit, "wiki-status": cmd_wiki_status}
     if len(sys.argv) >= 2 and sys.argv[1] in ARG_COMMANDS:
         try:
             sys.exit(ARG_COMMANDS[sys.argv[1]](sys.argv[2:]))

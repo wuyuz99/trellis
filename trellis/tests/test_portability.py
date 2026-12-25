@@ -164,6 +164,41 @@ class PortabilityTest(unittest.TestCase):
         result = self.run_helper("hook-session-start")
         self.assertEqual((result.returncode, result.stdout), (0, ""))
 
+    def test_context_says_where_task_decisions_go(self):
+        self.config(".config/trellis/home-repo.json", self.repo)
+        result = self.run_helper("context", "--agent", "codex")
+        self.assertIn("Record its decisions and gotchas there", result.stdout)
+        self.cwd = self.home / "work"  # no task matches: no instruction
+        self.assertNotIn("Record its decisions", self.run_helper("context", "--agent", "codex").stdout)
+
+    def test_auto_memory_lists_decisions_for_open_task_repos(self):
+        self.config(".config/trellis/home-repo.json", self.repo)
+        (self.repo / "tasks/test-task.md").write_text(
+            "# test-task\n\nTicket: none | Backend: none | Repos: orders-api (base main)\n", encoding="utf-8")
+        projects = self.home / ".claude/projects"
+
+        def memory(folder, name, kind):
+            d = projects / folder / "memory"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "MEMORY.md").write_text(f"- [{name}]({name}.md)\n", encoding="utf-8")
+            (d / f"{name}.md").write_text(
+                f"---\nname: {name}\ndescription: about {name}\nmetadata:\n  type: {kind}\n---\n\nbody\n",
+                encoding="utf-8")
+
+        memory("C--work-orders-api", "retry-decision", "project")
+        memory("C--work-orders-api", "terse-replies", "feedback")
+        memory("C--work-unrelated", "other-plan", "project")
+        result = self.run_helper("auto-memory")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("open tasks: test-task", result.stdout)
+        self.assertIn("retry-decision: about retry-decision", result.stdout)
+        self.assertNotIn("terse-replies", result.stdout)
+        self.assertNotIn("other-plan", result.stdout)
+        self.assertIn("1 more in 1 folder(s) with no open task", result.stdout)
+        self.assertIn("other-plan", self.run_helper("auto-memory", "--all").stdout)
+        result = self.run_helper("auto-memory", "--agent", "codex")
+        self.assertIn("no Claude auto-memory", result.stdout)
+
     def test_invalid_agent_is_rejected(self):
         for args in (("status", "--agent"), ("status", "--agent", "unknown")):
             self.assertEqual(self.run_helper(*args).returncode, 64)

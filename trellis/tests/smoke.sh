@@ -147,13 +147,18 @@ start() { echo "{\"cwd\":\"$1\",\"session_id\":\"s1\"}" | $RUN hook-session-star
 end() { echo "{\"cwd\":\"/work/orders-api\",\"transcript_path\":\"$PN/$1\"}" | $RUN hook-session-end; }
 check "SessionStart names the only open task for the repo" \
   "start /work/orders-api | grep -q 'Open task in this repo: tasks/export-timeout.md'"
+check "SessionStart says where the task's decisions go" \
+  "start /work/orders-api | grep -q 'Record its decisions and gotchas there'"
+check "auto-memory runs"                    "$RUN auto-memory | grep -q 'project entr'"
 check "SessionStart ignores a task name inside a longer word" \
   "! start /work/myexport-timeout | grep -q 'tasks/export-timeout.md'"
 check "SessionStart matches a sub-workspace named <task>-<suffix> to its task" \
   "start /work/export-timeout-review | grep -q 'part of task tasks/export-timeout.md'"
+check "SessionStart matches a worktree named <prefix>-<task> to its task" \
+  "start /work/orders-export-timeout | grep -q 'part of task tasks/export-timeout.md'"
 printf '# Api\n' > "$H/tasks/api.md"
 check "SessionStart doesn't prefix-match a one-word task name" \
-  "! start /work/api-gateway | grep -q 'tasks/api.md'"
+  "! start /work/api-gateway | grep -q 'tasks/api.md' && ! start /work/orders-api | grep -q 'tasks/api.md'"
 rm "$H/tasks/api.md"
 printf '# Other\n\nTicket: none | Backend: none | Repos: orders-api (base main)\n' > "$H/tasks/other-orders.md"
 check "SessionStart lists no repo tasks when several match" \
