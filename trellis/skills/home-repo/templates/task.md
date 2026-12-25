@@ -13,4 +13,4 @@ Why: <one or two sentences: the problem and why it matters>
 - <the very next concrete step>
 
 ## Links
-- <PR / doc / thread>: <why it matters>
+- <PR / doc / thread>: <why it matters>. Status: how to check it (`gh pr view <n>`), never the state itself

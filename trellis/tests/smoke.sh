@@ -68,6 +68,19 @@ check "check-commit still finds secrets with color.ui=always" \
 check "check-commit passes staged build numbers" \
   "cd $H && printf -- '- build 2026.12.24.1, build_token=4.2.1-rc1, OS 10.0.19045.5247\n' > tasks/n3.md && git add tasks/n3.md && $RUN check-commit | grep -qx 'check-commit: ok'"
 (cd "$H" && git reset -q && rm -f tasks/n3.md)
+check "status flags a task file storing status, not decisions or how-to-check lines" \
+  "printf '# S\n\n## Next\n- PR #12 is open, CI green\n- 2026-12-01: closed PR 4, because dup\n- check open PRs in every repo\n' > $H/tasks/stat-task.md && out=\$($RUN status) && echo \"\$out\" | grep -q 'storing status.*stat-task.md:4' && ! echo \"\$out\" | grep -qE 'stat-task.md:(5|6)'"
+rm -f "$H/tasks/stat-task.md"
+cp "$H/tasks/backlog.md" "$T/backlog.bak"
+printf '# Backlog\n<!-- Format:\n- **<name>** [p]: what\n-->\n## work\n- **a** [low]: x\n' > "$H/tasks/backlog.md"
+check "backlog-add inserts below the Format comment, not inside it" \
+  "$RUN backlog-add '**p** [parked]: y' && sed -n 5p $H/tasks/backlog.md | grep -qx -- '- \*\*p\*\* \[parked\]: y' && sed -n 4p $H/tasks/backlog.md | grep -qx -- '-->'"
+check "backlog-add --area inserts at the top of that section, or adds the section" \
+  "$RUN backlog-add --area work '- **b** [med]: z' && grep -A1 -x '## work' $H/tasks/backlog.md | grep -q 'b\*\* \[med\]' && $RUN backlog-add --area new '**c** [low]: w' && tail -2 $H/tasks/backlog.md | head -1 | grep -qx '## new'"
+printf '\357\273\277# Backlog\n- **a** [low]: x\n' > "$H/tasks/backlog.md"
+check "backlog-add keeps a BOM file's title first" \
+  "$RUN backlog-add '**p** [parked]: y' && sed -n 2p $H/tasks/backlog.md | grep -q 'p\*\* \[parked\]' && [ \"\$(head -c 3 $H/tasks/backlog.md)\" = \"\$(printf '\357\273\277')\" ]"
+cp "$T/backlog.bak" "$H/tasks/backlog.md"
 check "lessons --lint runs"                 "$RUN lessons --lint"
 check "lessons --repo runs"                 "$RUN lessons --repo /work/orders-api"
 check "journal-expire runs"                 "$RUN journal-expire"
@@ -277,6 +290,20 @@ check "SessionEnd: a -journal file command doesn't count as the last journal wri
   "end multidaydb.jsonl && grep -q multidaydb.jsonl $H/meta/pending.md"
 check "SessionStart shows pending sessions only in the home repo" \
   "! start /work/orders-api | grep -q 'without a journal entry' && start $HN | grep -q 'without a journal entry (oldest '"
+mkdir -p "$T/ws/old-task/sub"
+printf -- '- 2026-12-01 10:00 | task old-task | workspace %s | run from %s: `wt rm old-task`\n- 2026-12-02 10:00 | task gone-task | workspace %s | run from %s: `wt rm gone-task`\n' \
+  "$(native "$T/ws/old-task")" "$HN" "$(native "$T/ws/gone-task")" "$HN" > "$H/meta/teardown.md"
+check "status lists pending teardowns and flags a workspace already gone" \
+  "out=\$($RUN status) && echo \"\$out\" | grep -q 'pending teardowns: 2' && echo \"\$out\" | grep -q 'already gone.*gone-task' && ! echo \"\$out\" | grep -q 'already gone.*task old-task'"
+check "SessionStart shows pending teardowns only in the home repo" \
+  "! start /work/orders-api | grep -q 'pending teardown' && start $HN | grep -q '2 pending teardown(s)'"
+check "SessionStart warns inside a workspace waiting for teardown" \
+  "start $(native "$T/ws/old-task/sub") | grep -q 'waiting for teardown' && ! start /work/orders-api | grep -q 'waiting for teardown'"
+printf -- '- 2026-12-01 10:00 | task br-task | workspace - | run from %s: `git branch -D br-task`\n' "$HN" > "$H/meta/teardown.md"
+check "a branch-only teardown (workspace -) is listed, not flagged as gone" \
+  "out=\$($RUN status) && echo \"\$out\" | grep -q 'pending teardowns: 1' && ! echo \"\$out\" | grep -q 'already gone'"
+rm -f "$H/meta/teardown.md"
+check "no teardown lines without meta/teardown.md" "! $RUN status | grep -q 'pending teardowns'"
 mkdir -p "$T/empty/cwd"
 check "hooks exit 0 with no home repo" \
   "cd $T/empty/cwd && out=\$(HOME=$T/empty USERPROFILE=$T/empty $RUN hook-session-start </dev/null) && [ -z \"\$out\" ]"

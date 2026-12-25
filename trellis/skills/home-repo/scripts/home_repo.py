@@ -4,7 +4,8 @@
 Usage:
   home_repo.py locate                 print the home repo path (exit 1 if not found)
   home_repo.py now                    print local date and time for journal headings
-  home_repo.py status                 health summary: active tasks, pending, open review proposals, uncommitted, budget, empty files
+  home_repo.py status                 health summary: active tasks, pending sessions and teardowns, open review
+                                      proposals, uncommitted, budget, empty files
   home_repo.py check-commit [DIR]     inspect the STAGED diff for emptied/deleted files and likely secrets
                                       (DIR: another git repo, such as a knowledge folder; default: the home repo)
   home_repo.py check-notes [FILE...]  likely secrets, credentials and IP addresses in the notes just written
@@ -16,6 +17,9 @@ Usage:
                                       search, recall, and maintain references/lessons.md
   home_repo.py usage [DAYS]           reads vs writes per home-repo file from session transcripts (default 30 days),
                                       plus lesson reinforcement counts from git history
+  home_repo.py backlog-add [--area AREA] LINE
+                                      insert LINE at the top of tasks/backlog.md (or of its `## AREA` section,
+                                      created at the end if missing), below the title and any Format comment
   home_repo.py journal-expire [WEEKS] list journal files older than WEEKS (default 6) whose tasks are all closed
   home_repo.py rules [DAYS]           standing rules the user stated in recent sessions (default 14 days): capture candidates
   home_repo.py auto-memory [--all]    Claude auto-memory "project" entries (decisions) in folders of repos with open
@@ -216,6 +220,113 @@ def pending_lines(repo: Path) -> list[str]:
     return [l for l in read(repo / "meta" / "pending.md").splitlines() if l.startswith("- ")]
 
 
+TEARDOWN_WORKSPACE = re.compile(r"\|\s*workspace\s+(.+?)\s*(?:\||$)")
+
+
+def teardown_entries(repo: Path) -> list[tuple[str, Path | None]]:
+    """Entries of meta/teardown.md (closes that ran inside their own workspace and couldn't remove it),
+    without the leading "- ", each with the workspace path it names, if any. Format: templates/lists.md."""
+    out = []
+    for l in read(repo / "meta" / "teardown.md").splitlines():
+        if l.startswith("- "):
+            m = TEARDOWN_WORKSPACE.search(l)
+            out.append((l[2:].strip(), _workspace_path(m.group(1)) if m else None))
+    return out
+
+
+def _workspace_path(raw: str) -> Path | None:
+    """A teardown line's workspace: None for "-" (a branch-only teardown has no directory of its own), and a
+    Git Bash path (/c/Users/...) read as C:/Users/... on Windows, where Python would otherwise see C:\\c\\Users."""
+    raw = os.path.expanduser(raw.strip("`").strip())
+    if raw in ("", "-"):
+        return None
+    if os.name == "nt" and re.match(r"^/[a-zA-Z](/|$)", raw):
+        raw = f"{raw[1]}:/{raw[3:]}"
+    return Path(raw)
+
+
+# A task file line that stores status someone will have to look up again (PR/CI/ticket state). Notes should say
+# how to check it instead ("PR: gh pr view 12"). Reported by `status`, never blocking.
+STORED_STATUS = re.compile(
+    r"(?i)\b(PRs?|pull requests?|MRs?|CI|build|pipeline|ticket|issue)\b\s*(#?\d+\s*)?(is|was|are|:|-|—)?\s*"
+    r"(still\s+|now\s+|currently\s+)?(open|merged|closed|approved|passing|failing|green|red|in review|awaiting review)\b")
+
+
+DECISION_LINE = re.compile(r"\s*- \d{4}-\d{2}-\d{2}:")
+STATUS_SHOWN = 8
+
+
+def stored_status(repo: Path) -> list[str]:
+    hits = []
+    # active.md too: its one-line summaries are where a "PR #412 open" snapshot tends to land.
+    for tf in task_files(repo) + [repo / "tasks" / "active.md"]:
+        for n, l in enumerate(read(tf).splitlines(), 1):
+            # Decisions are history ("2026-12-01: closed PR 4, because…"), not a status snapshot.
+            if STORED_STATUS.search(l) and not DECISION_LINE.match(l):
+                hits.append(f"{tf.name}:{n}")
+    return hits
+
+
+def _header_end(lines: list[str], i: int) -> int:
+    """First line at or after i that isn't blank, a Format line or inside an HTML comment."""
+    in_comment = False
+    while i < len(lines):
+        l = lines[i].strip()
+        if in_comment:
+            in_comment = "-->" not in l
+        elif l.startswith("<!--"):
+            in_comment = "-->" not in l[4:]
+        elif not (l == "" or l.lower().startswith(("format:", "> "))):
+            break
+        i += 1
+    return i
+
+
+def backlog_insert(text: str, line: str, area: str | None) -> tuple[str, str]:
+    """Return (new text, where). Inserts below the title, blank lines and HTML comments (a Format header),
+    never inside them; with an area, at the top of that `## area` section."""
+    lines = text.splitlines() or ["# Backlog"]
+    if area:
+        head = next((i for i, l in enumerate(lines) if l.strip().lower() == f"## {area.lower()}"), None)
+        if head is None:
+            while lines and not lines[-1].strip():
+                lines.pop()
+            lines.append(f"## {area}")
+            i, where = len(lines), f"new section ## {area} at the end"
+        else:
+            i, where = _header_end(lines, head + 1), f"top of ## {area}"
+    else:
+        i = _header_end(lines, 1 if lines[0].startswith("# ") else 0)
+        where = "top"
+    lines.insert(i, line)
+    return "\n".join(lines) + "\n", where
+
+
+def cmd_backlog_add(args: list[str]) -> int:
+    area = None
+    if args[:1] == ["--area"]:
+        if len(args) < 2:
+            raise ValueError("--area needs a name")
+        area, args = args[1], args[2:]
+    line = " ".join(args).strip()
+    if not line:
+        raise ValueError("usage: backlog-add [--area AREA] LINE")
+    if not line.startswith("- "):
+        line = "- " + line
+    repo = require_repo()
+    p = repo / "tasks" / "backlog.md"
+    data = p.read_bytes() if p.exists() else b""
+    bom = data.startswith(b"\xef\xbb\xbf")  # PowerShell's Out-File and > write one
+    raw = data.decode("utf-8-sig")
+    new, where = backlog_insert(raw.replace("\r\n", "\n"), line, area)
+    if "\r\n" in raw:
+        new = new.replace("\n", "\r\n")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(new.encode("utf-8-sig" if bom else "utf-8"))
+    print(f"added to tasks/backlog.md ({where}): {line}")
+    return 0
+
+
 # ---------- commands ----------
 
 def cmd_locate() -> int:
@@ -271,6 +382,18 @@ def cmd_status() -> int:
     open_review = [l for l in read(repo / "meta" / "pattern-log.md").splitlines() if l.startswith("- Open (review):")]
     if open_review:
         print(f"open review proposals: {len(open_review)} (see meta/pattern-log.md)")
+
+    status_lines = stored_status(repo)
+    if status_lines:
+        print(f"task files storing status (write how to check it instead): {', '.join(status_lines[:STATUS_SHOWN])}"
+              + (f" … {len(status_lines) - STATUS_SHOWN} more" if len(status_lines) > STATUS_SHOWN else ""))
+
+    tear = teardown_entries(repo)
+    if tear:
+        print(f"pending teardowns: {len(tear)} (see meta/teardown.md; run each from its 'run from' directory, verify, drop the line)")
+        gone = [l for l, ws in tear if ws is not None and not ws.exists()]
+        for g in gone:
+            print(f"  workspace already gone, verify the backend and drop the line: {g}")
 
     porcelain = git(repo, "status", "--porcelain").splitlines()
     if porcelain:
@@ -836,6 +959,13 @@ def print_context(data: dict) -> int:
     cwd = Path(data.get("cwd") or os.getcwd())
     lines = [f"[home-repo] Personal context repo: {repo}. Use the home-repo skill for day/session/task routines."]
 
+    # A workspace whose task was closed from inside it waits here for teardown; don't start new work in it.
+    tear = teardown_entries(repo)
+    doomed = next((l for l, ws in tear if ws is not None and _inside(cwd, ws)), None)
+    if doomed:
+        lines.append(f"[home-repo] This workspace's task was closed and the workspace is waiting for teardown "
+                     f"(meta/teardown.md: {doomed[:160]}). Check with the user before working here.")
+
     named, parent, by_repo = match_tasks(repo, cwd)
     pointer = ""
     if named:
@@ -867,6 +997,11 @@ def print_context(data: dict) -> int:
         since = f" (oldest {oldest})" if oldest else ""
         lines.append(f"[home-repo] {len(pend)} earlier session(s) ended without a journal entry{since}; "
                      "offer to catch up (end-session.md, \"Catching up\").")
+    # Same for teardowns: listed in the home repo; each runs from its own "run from" directory, never inside
+    # the workspace being removed or the home repo.
+    if tear and _inside(cwd, repo):
+        lines.append(f"[home-repo] {len(tear)} pending teardown(s) from closes run inside their own workspace "
+                     "(meta/teardown.md); run each from its 'run from' directory, verify it, drop the line (start-day.md).")
     print("\n".join(lines))
     return 0
 
@@ -1431,7 +1566,7 @@ if __name__ == "__main__":
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     ARG_COMMANDS = {"lessons": cmd_lessons, "usage": cmd_usage, "journal-expire": cmd_journal_expire,
-                    "rules": cmd_rules, "auto-memory": cmd_auto_memory, "check-commit": cmd_check_commit, "check-notes": cmd_check_notes, "wiki-status": cmd_wiki_status}
+                    "rules": cmd_rules, "auto-memory": cmd_auto_memory, "backlog-add": cmd_backlog_add, "check-commit": cmd_check_commit, "check-notes": cmd_check_notes, "wiki-status": cmd_wiki_status}
     if len(sys.argv) >= 2 and sys.argv[1] in ARG_COMMANDS:
         try:
             sys.exit(ARG_COMMANDS[sys.argv[1]](sys.argv[2:]))

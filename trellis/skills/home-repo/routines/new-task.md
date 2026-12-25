@@ -10,4 +10,4 @@ Users describe the *work* ("I have a new task to fix the export timeout"), not a
 4. **Create the backend workspace** (worktree tool task or branch) per `references/backends.md`, with the same name as the task file so the hook can match them. Work with no branch goes in one shared scratch task, not a new task file.
 5. **Add one line to `tasks/active.md`.**
 6. Append a journal entry: `## <task> HH:MM` with "created; <one-line why>".
-7. Offer a handoff prompt if the work will happen in another session (see `handoff.md`).
+7. **Ask where the work happens**, here or in another session (often the workspace tool opens one). If another session, follow `handoff.md`, which ends this session's part.
