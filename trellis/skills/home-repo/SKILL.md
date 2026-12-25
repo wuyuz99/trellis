@@ -37,7 +37,8 @@ Run `python3 <skill-dir>/scripts/home_repo.py locate` (use `python` or `py` wher
 ├── references/          style, environment, lessons, indexes → when the task touches that area
 └── meta/
     ├── pattern-log.md   notes about how the system itself works → system changes, reviews
-    └── pending.md       sessions that ended unjournaled (written by a hook)
+    ├── pending.md       sessions that ended unjournaled (written by a hook)
+    └── teardown.md      workspaces a close couldn't remove from inside (run from the home repo)
 ```
 
 Load as little as you can. The repo's `CLAUDE.md` says what each reference file is for, so open a reference only when the current work needs it.

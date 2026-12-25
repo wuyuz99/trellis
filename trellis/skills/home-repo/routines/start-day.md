@@ -6,6 +6,7 @@ Goal: in under a minute, the user knows what's on, and the agent has loaded the 
 2. **Handle problems first, briefly:**
    - Pending sessions in `meta/pending.md`: offer to catch them up now (see `end-session.md`, "Catching up"), and settle every entry: draft it or drop it. In past use start-day only read the list in 2 of 3 runs, and it grew from 1 to 14 entries in 4 days.
    - Open review proposals (`status` counts the `Open (review):` lines in `meta/pattern-log.md`): say how many, and offer to settle them one group at a time (`review.md` step 11) or leave them for later. Don't ask about all of them unprompted.
+   - Pending teardowns in `meta/teardown.md` (closes that ran inside their own workspace): the user already approved those closes, so run them now, one at a time, from the home repo. Before each, re-check the workspace for work added since the close (uncommitted changes, unpushed commits); if there is any, stop and ask. After each, verify as in `close-task.md` step 6 (backend no longer lists it, directories gone), then drop the line. A line whose workspace is already gone (`status` says so) only needs the verify. Leave a line in place, with the reason, if its teardown fails.
    - Uncommitted changes from an earlier day: offer to commit them through `commit.md`.
    - Empty or truncated files: say so before anything else. In past use this caught a commit that had emptied a planning file.
 3. Read `tasks/active.md` and the **latest** journal file only. Don't read older journals unless asked.

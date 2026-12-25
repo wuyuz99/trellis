@@ -4,7 +4,8 @@
 Usage:
   home_repo.py locate                 print the home repo path (exit 1 if not found)
   home_repo.py now                    print local date and time for journal headings
-  home_repo.py status                 health summary: active tasks, pending, open review proposals, uncommitted, budget, empty files
+  home_repo.py status                 health summary: active tasks, pending sessions and teardowns, open review
+                                      proposals, uncommitted, budget, empty files
   home_repo.py check-commit [DIR]     inspect the STAGED diff for emptied/deleted files and likely secrets
                                       (DIR: another git repo, such as a knowledge folder; default: the home repo)
   home_repo.py check-notes [FILE...]  likely secrets, credentials and IP addresses in the notes just written
@@ -216,6 +217,20 @@ def pending_lines(repo: Path) -> list[str]:
     return [l for l in read(repo / "meta" / "pending.md").splitlines() if l.startswith("- ")]
 
 
+TEARDOWN_WORKSPACE = re.compile(r"\|\s*workspace\s+(.+?)\s*(?:\||$)")
+
+
+def teardown_entries(repo: Path) -> list[tuple[str, Path | None]]:
+    """Lines of meta/teardown.md (closes that ran inside their own workspace and couldn't remove it),
+    each with the workspace path it names, if any. Format: templates/lists.md."""
+    out = []
+    for l in read(repo / "meta" / "teardown.md").splitlines():
+        if l.startswith("- "):
+            m = TEARDOWN_WORKSPACE.search(l)
+            out.append((l, Path(os.path.expanduser(m.group(1).strip("`"))) if m else None))
+    return out
+
+
 # ---------- commands ----------
 
 def cmd_locate() -> int:
@@ -271,6 +286,12 @@ def cmd_status() -> int:
     open_review = [l for l in read(repo / "meta" / "pattern-log.md").splitlines() if l.startswith("- Open (review):")]
     if open_review:
         print(f"open review proposals: {len(open_review)} (see meta/pattern-log.md)")
+    tear = teardown_entries(repo)
+    if tear:
+        print(f"pending teardowns: {len(tear)} (see meta/teardown.md; run each from here, verify, drop the line)")
+        gone = [l[2:].strip() for l, ws in tear if ws is not None and not ws.exists()]
+        for g in gone:
+            print(f"  workspace already gone, verify the backend and drop the line: {g}")
 
     porcelain = git(repo, "status", "--porcelain").splitlines()
     if porcelain:
@@ -836,6 +857,13 @@ def print_context(data: dict) -> int:
     cwd = Path(data.get("cwd") or os.getcwd())
     lines = [f"[home-repo] Personal context repo: {repo}. Use the home-repo skill for day/session/task routines."]
 
+    # A workspace whose task was closed from inside it waits here for teardown; don't start new work in it.
+    tear = teardown_entries(repo)
+    doomed = next((l for l, ws in tear if ws is not None and _inside(cwd, ws)), None)
+    if doomed:
+        lines.append(f"[home-repo] This workspace's task was closed and the workspace is waiting for teardown "
+                     f"(meta/teardown.md: {doomed[2:].strip()[:160]}). Check with the user before working here.")
+
     named, parent, by_repo = match_tasks(repo, cwd)
     pointer = ""
     if named:
@@ -867,6 +895,10 @@ def print_context(data: dict) -> int:
         since = f" (oldest {oldest})" if oldest else ""
         lines.append(f"[home-repo] {len(pend)} earlier session(s) ended without a journal entry{since}; "
                      "offer to catch up (end-session.md, \"Catching up\").")
+    # Same for teardowns: they run from the home repo, never from inside the workspace being removed.
+    if tear and _inside(cwd, repo):
+        lines.append(f"[home-repo] {len(tear)} pending teardown(s) from closes run inside their own workspace "
+                     "(meta/teardown.md); run each, verify it, drop the line (start-day.md).")
     print("\n".join(lines))
     return 0
 

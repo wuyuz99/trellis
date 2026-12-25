@@ -41,3 +41,9 @@
 ```
 - YYYY-MM-DD HH:MM | cwd <dir> | transcript <path>
 ```
+
+## meta/teardown.md (written by close-task when it runs inside the workspace it removes)
+```
+- YYYY-MM-DD HH:MM | task <task> | workspace <absolute path> | run from <dir>: `<exact teardown command>`
+```
+The `workspace` field is read by `status` and the SessionStart hook; keep it an absolute path. Drop the line once the teardown is verified.

@@ -277,6 +277,17 @@ check "SessionEnd: a -journal file command doesn't count as the last journal wri
   "end multidaydb.jsonl && grep -q multidaydb.jsonl $H/meta/pending.md"
 check "SessionStart shows pending sessions only in the home repo" \
   "! start /work/orders-api | grep -q 'without a journal entry' && start $HN | grep -q 'without a journal entry (oldest '"
+mkdir -p "$T/ws/old-task/sub"
+printf -- '- 2026-12-01 10:00 | task old-task | workspace %s | run from %s: `wt rm old-task`\n- 2026-12-02 10:00 | task gone-task | workspace %s | run from %s: `wt rm gone-task`\n' \
+  "$(native "$T/ws/old-task")" "$HN" "$(native "$T/ws/gone-task")" "$HN" > "$H/meta/teardown.md"
+check "status lists pending teardowns and flags a workspace already gone" \
+  "out=\$($RUN status) && echo \"\$out\" | grep -q 'pending teardowns: 2' && echo \"\$out\" | grep -q 'already gone.*gone-task' && ! echo \"\$out\" | grep -q 'already gone.*task old-task'"
+check "SessionStart shows pending teardowns only in the home repo" \
+  "! start /work/orders-api | grep -q 'pending teardown' && start $HN | grep -q '2 pending teardown(s)'"
+check "SessionStart warns inside a workspace waiting for teardown" \
+  "start $(native "$T/ws/old-task/sub") | grep -q 'waiting for teardown' && ! start /work/orders-api | grep -q 'waiting for teardown'"
+rm -f "$H/meta/teardown.md"
+check "no teardown lines without meta/teardown.md" "! $RUN status | grep -q 'pending teardowns'"
 mkdir -p "$T/empty/cwd"
 check "hooks exit 0 with no home repo" \
   "cd $T/empty/cwd && out=\$(HOME=$T/empty USERPROFILE=$T/empty $RUN hook-session-start </dev/null) && [ -z \"\$out\" ]"
