@@ -16,6 +16,8 @@ Usage:
                                       plus lesson reinforcement counts from git history
   home_repo.py journal-expire [WEEKS] list journal files older than WEEKS (default 6) whose tasks are all closed
   home_repo.py rules [DAYS]           standing rules the user stated in recent sessions (default 14 days): capture candidates
+  home_repo.py auto-memory [--all]    Claude auto-memory "project" entries (decisions) in folders of repos with open
+                                      tasks, to move into task files (--all: every folder and every type)
   home_repo.py hook-session-start     (hook) print a short context note for a new session
   home_repo.py hook-session-end       (hook) record an unjournaled session in meta/pending.md
   home_repo.py context                print task pointers and lessons without hook input
@@ -38,6 +40,7 @@ from pathlib import Path
 CLAUDE_MD_BUDGET = 40
 CONFIG = Path.home() / ".config" / "trellis" / "home-repo.json"
 LEGACY_CONFIG = Path.home() / ".claude" / "home-repo.json"
+CLAUDE_PROJECTS = Path.home() / ".claude" / "projects"  # Claude Code transcripts and auto-memory, per project
 AGENT = "claude"
 AGENTS = ("claude", "codex", "gemini", "other")
 AGENT_NAMES = {"codex": "Codex", "gemini": "Gemini CLI", "other": "This agent's"}
@@ -143,6 +146,11 @@ def require_repo() -> Path:
 
 def active_tasks(repo: Path) -> list[str]:
     return [l.strip() for l in read(repo / "tasks" / "active.md").splitlines() if l.strip().startswith("- ")]
+
+
+def task_files(repo: Path) -> list[Path]:
+    """The task files: tasks/*.md except the two lists."""
+    return [tf for tf in sorted((repo / "tasks").glob("*.md")) if tf.name not in ("active.md", "backlog.md")]
 
 
 def pending_lines(repo: Path) -> list[str]:
@@ -567,7 +575,7 @@ def cmd_usage(args: list[str]) -> int:
     writes: dict[str, int] = {}
     sessions_total = sessions_touching = 0
 
-    projects = Path.home() / ".claude" / "projects"
+    projects = CLAUDE_PROJECTS
     for t in projects.rglob("*.jsonl") if projects.is_dir() else []:
         try:
             if t.stat().st_mtime < since:
@@ -671,6 +679,37 @@ def cmd_context() -> int:
     return print_context({"session_id": dt.date.today().isoformat()})
 
 
+def task_repos(tf: Path) -> set[str]:
+    """Lower-cased repo names on a task file's "Repos:" line (in its first 4 lines)."""
+    head = "\n".join(read(tf).splitlines()[:4]).lower()
+    m = re.search(r"repos:\s*([^\n(|]+)", head)
+    return {s for n in m.group(1).split(",") if (s := n.strip(" `"))} if m else set()
+
+
+def match_tasks(repo: Path, cwd: Path) -> tuple[list[str], list[tuple[int, str]], list[str]]:
+    """Which tasks a directory belongs to. Match whole path components or whole dash-separated runs in them
+    (a substring test would match task "api" in /work/orders-api). Three tiers, strongest first:
+    - named: a component is the task name (the workspace is named after the task).
+    - parent: the task name is a dash-separated run inside a component: a sub-workspace such as
+      export-timeout-review, or a worktree named <repo>-<task> (the pointer missed every one of those).
+      Only for names of 2+ words, so task "api" doesn't claim api-gateway or orders-api.
+      Returned as (name length, path) so callers can prefer the longest name.
+    - by_repo: the task's "Repos:" line lists a component. Weak: most tasks share a repo, and a list of
+      several was never the right one in use (0 of 3), so the pointer names it only when it is the only match.
+    """
+    named, parent, by_repo = [], [], []
+    cwd_parts = {p.lower() for p in cwd.parts}
+    for tf in task_files(repo):
+        rel, stem = tf.relative_to(repo).as_posix(), tf.stem.lower()
+        if stem in cwd_parts:
+            named.append(rel)
+        elif "-" in stem and any(f"-{stem}-" in f"-{p}-" for p in cwd_parts):
+            parent.append((len(stem), rel))
+        elif task_repos(tf) & cwd_parts:
+            by_repo.append(rel)
+    return named, parent, by_repo
+
+
 def _inside(path: Path, root: Path) -> bool:
     """Whether path is root or under it (resolved, so aliases and relative paths compare equal)."""
     try:
@@ -687,36 +726,20 @@ def print_context(data: dict) -> int:
     cwd = Path(data.get("cwd") or os.getcwd())
     lines = [f"[home-repo] Personal context repo: {repo}. Use the home-repo skill for day/session/task routines."]
 
-    # Does this directory belong to a task? Match whole cwd path components (a substring test would
-    # match task "api" in /work/orders-api). Three tiers, strongest first:
-    # - named: a component is the task name (the workspace is named after the task).
-    # - parent: a component is the task name plus "-<suffix>" (a sub-workspace such as
-    #   export-timeout-review). Only for names of 2+ words, so task "api" doesn't claim api-gateway.
-    # - by_repo: the task's "Repos:" line lists a component. Weak: most tasks share a repo, and a list of
-    #   several was never the right one in use (0 of 3), so name it only when it is the only match.
-    named, parent, by_repo = [], [], []
-    cwd_parts = {p.lower() for p in cwd.parts}
-    for tf in sorted((repo / "tasks").glob("*.md")):
-        if tf.name in ("active.md", "backlog.md"):
-            continue
-        rel, stem = tf.relative_to(repo).as_posix(), tf.stem.lower()
-        if stem in cwd_parts:
-            named.append(rel)
-            continue
-        if "-" in stem and any(p.startswith(stem + "-") for p in cwd_parts):
-            parent.append((len(stem), rel))
-            continue
-        head = "\n".join(read(tf).splitlines()[:4]).lower()
-        m = re.search(r"repos:\s*([^\n(|]+)", head)
-        if m and {n.strip(" `").lower() for n in m.group(1).split(",") if n.strip()} & cwd_parts:
-            by_repo.append(rel)
+    named, parent, by_repo = match_tasks(repo, cwd)
+    pointer = ""
     if named:
-        lines.append(f"[home-repo] This directory is task {', '.join(named[:3])}. Read it before starting work.")
+        pointer = f"This directory is task {', '.join(named[:3])}. Read it before starting work."
     elif parent:
         best = max(parent)[1]  # the longest name: export-timeout-fix beats export-timeout
-        lines.append(f"[home-repo] This directory looks like part of task {best} (named after it). Read it before starting work.")
+        pointer = f"This directory looks like part of task {best} (named after it). Read it before starting work."
     elif len(by_repo) == 1:
-        lines.append(f"[home-repo] Open task in this repo: {by_repo[0]}. Read it if this session is for it.")
+        pointer = f"Open task in this repo: {by_repo[0]}. If this session is for it, read it first."
+    if pointer:
+        # Built-in memory prompts the agent to save decisions mid-task, when this skill isn't loaded, so they
+        # landed in per-directory auto-memory (3 in 6 days; a review found 12 waiting). Say where they go.
+        lines.append(f"[home-repo] {pointer} Record its decisions and gotchas there "
+                     "(## Decisions, ## Gotchas), not in built-in memory.")
 
     recalled = lessons_for(repo, cwd)
     if recalled:
@@ -995,7 +1018,7 @@ def cmd_rules(args: list[str]) -> int:
         return 0
     days = int(args[0]) if args and args[0].isdigit() else 14
     since = dt.datetime.now().timestamp() - days * 86400
-    projects = Path.home() / ".claude" / "projects"
+    projects = CLAUDE_PROJECTS
     seen: set[str] = set()
     found = []
     for t in projects.rglob("*.jsonl") if projects.is_dir() else []:
@@ -1023,6 +1046,81 @@ def cmd_rules(args: list[str]) -> int:
         print(f"{day}  [{where}]  {sent}")
     print(f"{len(found)} candidate(s) in the last {days} days. Heuristic: confirm each with the user before saving.",
           file=sys.stderr)
+    return 0
+
+
+def _frontmatter(text: str) -> dict:
+    m = re.match(r"---\s*\n(.*?)\n---", text, re.S)
+    if not m:
+        return {}
+    found = (re.search(rf"(?m)^\s*{key}:\s*(.+?)\s*$", m.group(1)) for key in ("name", "description", "type"))
+    return {f.group(0).split(":", 1)[0].strip(): f.group(1).strip("'\"") for f in found if f}
+
+
+def _project_cwd(project: Path) -> Path | None:
+    """The working directory a Claude project folder belongs to, from the first "cwd" in its transcripts.
+    Folder names flatten the path (every non-alphanumeric becomes '-'), so they can't be matched reliably."""
+    for t in project.glob("*.jsonl"):
+        try:
+            with t.open(encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if '"cwd"' in line:
+                        try:
+                            cwd = json.loads(line).get("cwd")
+                        except ValueError:
+                            continue
+                        if cwd:
+                            return Path(cwd)
+        except OSError:
+            continue
+    return None
+
+
+def cmd_auto_memory(args: list[str]) -> int:
+    """Claude auto-memory entries that look like task decisions, matched to the open tasks they may belong to."""
+    if AGENT != "claude":
+        print(f"{AGENT_NAMES[AGENT]} has no Claude auto-memory to sweep; use the agent's own memory tools, if any.")
+        return 0
+    repo = require_repo()
+    show_all = "--all" in args
+    shown = hidden = hidden_dirs = 0
+    for mem in sorted(CLAUDE_PROJECTS.glob("*/memory")):
+        entries = []
+        for f in sorted(mem.glob("*.md")):
+            if f.name == "MEMORY.md":
+                continue
+            fm = _frontmatter(read(f))
+            kind = fm.get("type", "?")
+            if kind == "project" or show_all:  # --all also lists other types: the cross-project sweep needs them
+                day = dt.date.fromtimestamp(f.stat().st_mtime).isoformat()
+                entries.append(f"  - [{kind}] {fm.get('name', f.stem)}: {fm.get('description', '')[:160]}"
+                               f"  ({f.name}, {day})")
+        if not entries:
+            continue
+        # The same tiers as the startup pointer; every by-repo match counts, since memory is kept per repo.
+        # Transcripts expire (~30 days) but memory stays: then guess from the flattened folder name.
+        cwd = _project_cwd(mem.parent)
+        if cwd:
+            named, parent, by_repo = match_tasks(repo, cwd)
+            matched = [Path(rel).stem for rel in named + [r for _, r in parent] + by_repo]
+        else:
+            # Like match_tasks, as far as a flattened name allows: a 2+ word task name as a whole dash run,
+            # a one-word task name or a repo as the last component ("/" and "-" can't be told apart here).
+            folder = mem.parent.name.lower()
+            flat = lambda n: re.sub(r"[^a-z0-9]", "-", n.lower())
+            matched = [tf.stem for tf in task_files(repo)
+                       if ("-" in tf.stem and f"-{flat(tf.stem)}-" in f"{folder}-")
+                       or any(folder.endswith("-" + flat(n)) for n in task_repos(tf) | {tf.stem})]
+        if not matched and not show_all:
+            hidden, hidden_dirs = hidden + len(entries), hidden_dirs + 1
+            continue
+        shown += len(entries)
+        label = ("open tasks: " + ", ".join(matched) if matched else "no open task") + ("" if cwd else ", guessed from the folder name")
+        print(f"{mem}  ({label})")
+        print("\n".join(entries))
+    print(f"{shown} entr{'y' if shown == 1 else 'ies'} listed; review.md step 6 says what to do with them.")
+    if hidden:
+        print(f"{hidden} more in {hidden_dirs} folder(s) with no open task (auto-memory --all).")
     return 0
 
 
@@ -1120,7 +1218,7 @@ if __name__ == "__main__":
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     ARG_COMMANDS = {"lessons": cmd_lessons, "usage": cmd_usage, "journal-expire": cmd_journal_expire,
-                    "rules": cmd_rules, "check-commit": cmd_check_commit, "wiki-status": cmd_wiki_status}
+                    "rules": cmd_rules, "auto-memory": cmd_auto_memory, "check-commit": cmd_check_commit, "wiki-status": cmd_wiki_status}
     if len(sys.argv) >= 2 and sys.argv[1] in ARG_COMMANDS:
         try:
             sys.exit(ARG_COMMANDS[sys.argv[1]](sys.argv[2:]))
