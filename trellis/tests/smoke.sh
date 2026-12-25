@@ -34,6 +34,9 @@ check "check-commit flags emptied file"     "cd $H && git add -A && guard_blocks
 check "status lists a task file in neither list" \
   "printf '# Lost\n\n## Next\n- x\n' > $H/tasks/lost-task.md && printf '# Notes\n' > $H/tasks/README.md && out=\$($RUN status) && echo \"\$out\" | grep -qx 'task files in neither active.md nor backlog.md: lost-task.md'"
 rm -f "$H/tasks/lost-task.md" "$H/tasks/README.md"
+check "status counts open review proposals, not resolved ones" \
+  "cp $H/meta/pattern-log.md $T/pl.bak && printf -- '- Open (review): promotions: a\n- Open (review): close: b\n- Resolved (review): demotions: c -> declined\n' >> $H/meta/pattern-log.md && $RUN status | grep -qx 'open review proposals: 2 (see meta/pattern-log.md)'"
+cp "$T/pl.bak" "$H/meta/pattern-log.md" 2>/dev/null
 check "lessons --lint runs"                 "$RUN lessons --lint"
 check "lessons --repo runs"                 "$RUN lessons --repo /work/orders-api"
 check "journal-expire runs"                 "$RUN journal-expire"

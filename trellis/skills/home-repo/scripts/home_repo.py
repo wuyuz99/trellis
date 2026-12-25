@@ -4,7 +4,7 @@
 Usage:
   home_repo.py locate                 print the home repo path (exit 1 if not found)
   home_repo.py now                    print local date and time for journal headings
-  home_repo.py status                 health summary: active tasks, pending, uncommitted, budget, empty files
+  home_repo.py status                 health summary: active tasks, pending, open review proposals, uncommitted, budget, empty files
   home_repo.py check-commit [DIR]     inspect the STAGED diff for emptied/deleted files and likely secrets
                                       (DIR: another git repo, such as a knowledge folder; default: the home repo)
   home_repo.py wiki-status [DIR]      knowledge (LLM-Wiki) folder health: pages, pages not in index.md, broken
@@ -207,6 +207,11 @@ def cmd_status() -> int:
     pend = pending_lines(repo)
     if pend:
         print(f"pending unjournaled sessions: {len(pend)} (see meta/pending.md)")
+
+    # Review proposals nobody answered (in use, a review's four groups were all left open): carried to the next start-day.
+    open_review = [l for l in read(repo / "meta" / "pattern-log.md").splitlines() if l.startswith("- Open (review):")]
+    if open_review:
+        print(f"open review proposals: {len(open_review)} (see meta/pattern-log.md)")
 
     porcelain = git(repo, "status", "--porcelain").splitlines()
     if porcelain:
