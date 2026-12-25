@@ -58,6 +58,8 @@ If you already have a home repo, the skill **adopts** it. That includes Home Rep
 
 The shared config takes precedence over the legacy `~/.claude/home-repo.json`, which remains supported when the shared config is absent. New maps use `AGENTS.md`; Claude setup adds a `CLAUDE.md` import when needed.
 
+If you use Claude Code's sandbox (`sandbox.enabled`), add the home repo to its writable paths, or shell writes and commits to it fail from other project folders. In `~/.claude/settings.json`: `"sandbox": {"filesystem": {"allowWrite": ["~/projects/home-repo"]}}` (your path). `doctor` checks this.
+
 To use just the skill in Claude Code without the hooks, copy `skills/home-repo/` to `~/.claude/skills/home-repo/`.
 
 ### Codex
@@ -80,7 +82,7 @@ These commands are for a first installation; if the destination exists, update t
 
 Ask `$home-repo` to "set up my home repo" or "adopt my home repo". Setup creates an `AGENTS.md` map, records the shared location, and adds a pointer to the active global Codex instructions (`~/.codex/AGENTS.md`, honoring `CODEX_HOME` and `AGENTS.override.md`). Start a fresh session after changing global instructions. See [Codex instruction discovery](https://developers.openai.com/codex/guides/agents-md).
 
-For a quick read-only check (`doctor` checks the installation itself; `status` and `context` need a home repo):
+For a quick check (`doctor` checks the installation itself and that the home repo is writable from here; `status` and `context` need a home repo):
 
 ```bash
 python3 ~/.agents/skills/home-repo/scripts/home_repo.py doctor --agent codex

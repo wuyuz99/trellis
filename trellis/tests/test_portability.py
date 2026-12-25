@@ -140,6 +140,47 @@ class PortabilityTest(unittest.TestCase):
         self.assertIn("nested copy", result.stdout)
         self.assertIn("routines/ missing", result.stdout)
 
+    def settings(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_doctor_checks_sandbox_write_access(self):
+        self.config(".config/trellis/home-repo.json", self.repo)
+        result = self.run_helper("doctor")
+        self.assertIn("ok: this process can write to the home repo", result.stdout)
+        self.assertNotIn("sandbox", result.stdout)
+        self.assertEqual(list(self.repo.glob(".trellis-doctor-*")), [])
+        user = self.home / ".claude/settings.json"
+        self.settings(user, {"sandbox": {"enabled": True}})
+        result = self.run_helper("doctor")
+        self.assertIn("isn't in its writable paths", result.stdout)
+        self.assertIn('"allowWrite"', result.stdout)
+        self.assertNotIn("FAIL", result.stdout)  # a note: this process itself isn't sandboxed
+        if os.name != "nt":  # the sandbox runs on macOS, Linux and WSL2, where absolute paths start with "/"
+            # "/x" in an Edit rule is under the project folder, not an absolute path: still not covered
+            self.settings(self.cwd / ".claude/settings.json", {"permissions": {"allow": [f"Edit({self.repo.as_posix()}/**)"]}})
+            self.assertIn("isn't in its writable paths", self.run_helper("doctor").stdout)
+            self.settings(self.cwd / ".claude/settings.json", {"permissions": {"allow": [f"Edit(/{self.repo.as_posix()}/**)"]}})
+            self.assertIn("writable through `/", self.run_helper("doctor").stdout)
+        self.settings(self.cwd / ".claude/settings.json", {})
+        self.settings(user, {"sandbox": {"enabled": True, "filesystem": {"allowWrite": ["~/personal context"]}}})
+        self.assertIn("writable through `~/personal context`", self.run_helper("doctor").stdout)
+        # the project-local file turns it off again; other agents never read Claude settings
+        self.settings(self.cwd / ".claude/settings.local.json", {"sandbox": {"enabled": False}})
+        self.settings(user, {"sandbox": {"enabled": True}})
+        self.assertNotIn("sandbox", self.run_helper("doctor").stdout)
+        self.assertNotIn("sandbox", self.run_helper("doctor", "--agent", "codex").stdout)
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                     "needs POSIX permissions and a non-root user")
+    def test_doctor_fails_when_home_repo_is_not_writable(self):
+        self.config(".config/trellis/home-repo.json", self.repo)
+        self.repo.chmod(0o555)
+        self.addCleanup(self.repo.chmod, 0o755)
+        result = self.run_helper("doctor", "--agent", "codex")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("can't write to the home repo", result.stdout)
+
     def test_status_flags_emptied_files_but_not_fresh_ones(self):
         self.config(".config/trellis/home-repo.json", self.repo)
         g = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]

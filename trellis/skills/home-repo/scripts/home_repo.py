@@ -21,7 +21,7 @@ Usage:
   home_repo.py hook-session-start     (hook) print a short context note for a new session
   home_repo.py hook-session-end       (hook) record an unjournaled session in meta/pending.md
   home_repo.py context                print task pointers and lessons without hook input
-  home_repo.py doctor                 check this skill's installation (complete, not nested, Python, git, home repo)
+  home_repo.py doctor                 check this skill's installation (complete, not nested, Python, git, home repo, can write to it)
 
 Append --agent codex|gemini|other outside Claude Code (transcript metrics are then unavailable).
 """
@@ -1138,8 +1138,97 @@ HOST_SKILL_DIRS = {"claude": [".claude/skills"], "codex": [".agents/skills"],
                    "gemini": [".gemini/skills", ".agents/skills"]}
 
 
+
+def _claude_settings(cwd: Path) -> list[tuple[Path, dict]]:
+    """Claude Code settings files that apply here, lowest precedence first (user, then project, then local).
+    Managed settings aren't read; doctor says so when it matters."""
+    roots = [cwd]
+    top = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if top.returncode == 0 and top.stdout.strip() and Path(top.stdout.strip()).resolve() != cwd.resolve():
+        roots.append(Path(top.stdout.strip()))
+    files = [Path.home() / ".claude" / "settings.json"]
+    for name in ("settings.json", "settings.local.json"):
+        files += [r / ".claude" / name for r in reversed(roots)]
+    out, seen = [], set()
+    for f in files:
+        key = str(f.resolve()) if f.exists() else str(f)
+        if f.is_file() and key not in seen:
+            seen.add(key)
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict):
+                out.append((f, data))
+    return out
+
+
+def _settings_path(entry: str, cwd: Path, rule: bool = False) -> Path | None:
+    """A sandbox path (`~/x`, `/abs`, relative) or an Edit(...) rule path (`~/x`, `//abs`, `/x` = under the
+    project folder, relative) as a folder; both anchor relative paths at the session folder.
+    Trailing globs are dropped; anything with a glob earlier in the path is skipped (no false "covered")."""
+    e = entry.strip().replace("\\", "/")
+    e = re.sub(r"(/\*\*?)+/?$", "", e) or "/"
+    if "*" in e or "?" in e:
+        return None
+    if e.startswith("~"):
+        return Path(os.path.expanduser(e))
+    if e.startswith("//"):
+        return Path(e[1:])
+    if rule and e.startswith("/"):
+        return Path(str(cwd) + "/" + e.lstrip("/"))  # not cwd / e: a drive path would reset the join
+    p = Path(e)
+    return p if p.is_absolute() else cwd / e
+
+
+def sandbox_report(repo: Path, cwd: Path) -> tuple[str, str] | None:
+    """Is Claude Code's Bash sandbox on here, and may it write to the home repo? Returns (level, message), or None
+    when no settings file turns it on. In use, shell writes from worktree sessions exited 1 with no output while
+    editor-tool writes worked (#20): sandboxed commands may write only to the session folder plus allowed paths."""
+    files = _claude_settings(cwd)
+    enabled, where = None, None
+    allowed: list[tuple[str, bool]] = []
+    for f, data in files:
+        sb = data.get("sandbox")
+        if isinstance(sb, dict):
+            if "enabled" in sb:
+                enabled, where = bool(sb["enabled"]), f
+            fs = sb.get("filesystem")
+            if isinstance(fs, dict) and isinstance(fs.get("allowWrite"), list):
+                allowed += [(x, False) for x in fs["allowWrite"] if isinstance(x, str)]
+        perms = data.get("permissions")
+        if isinstance(perms, dict) and isinstance(perms.get("allow"), list):
+            allowed += [(m.group(1), True) for x in perms["allow"] if isinstance(x, str)
+                        for m in [re.fullmatch(r"Edit\((.+)\)", x.strip())] if m]
+    if not enabled:
+        return None
+    if _inside(cwd, repo):
+        return ("ok", f"Claude Code sandbox on ({where}); this session runs inside the home repo, so it can write there")
+    for a, rule in allowed:
+        ap = _settings_path(a, cwd, rule)
+        if ap is not None and _inside(repo, ap):
+            return ("ok", f"Claude Code sandbox on ({where}); the home repo is writable through `{a}`")
+    fix = json.dumps({"sandbox": {"filesystem": {"allowWrite": [str(repo).replace(os.sep, "/")]}}})
+    return ("warn", f"Claude Code sandbox on ({where}) and the home repo isn't in its writable paths: shell writes "
+                    "and git commits there fail from other project folders (often exit 1 with no message, or "
+                    f"`Read-only file system` / `Operation not permitted`). Add to ~/.claude/settings.json: {fix} "
+                    "(managed settings, if any, can still override this)")
+
+
+def write_probe(repo: Path) -> str | None:
+    """Try to create and delete a file in the home repo from this process. None if it worked, else the error."""
+    target = repo / f".trellis-doctor-{os.getpid()}.tmp"
+    try:
+        target.write_text("probe\n", encoding="utf-8")
+        target.unlink()
+        return None
+    except OSError as e:
+        return e.strerror or type(e).__name__
+
+
 def cmd_doctor() -> int:
-    """Read-only installation check, for any host. Exit 1 if a required piece is missing."""
+    """Installation check, for any host. Read-only apart from one temp file it creates and deletes in the home
+    repo to test that this process may write there. Exit 1 if a required piece is missing."""
     problems, notes = [], []
     skill_md = SKILL_DIR / "SKILL.md"
     print(f"skill folder: {SKILL_DIR}")
@@ -1183,6 +1272,20 @@ def cmd_doctor() -> int:
     repo = locate()
     if repo:
         print(f"ok: home repo at {repo}")
+        cwd = Path.cwd()
+        err = write_probe(repo)
+        if err:
+            host = "Claude Code's sandbox" if AGENT == "claude" else "the agent's sandbox or filesystem approval"
+            problems.append(f"can't write to the home repo from {cwd} ({err}): probably {host}. Shell writes and "
+                            "commits there will fail; editor-tool writes may still work")
+        else:
+            print("ok: this process can write to the home repo")
+        if AGENT == "claude":
+            sb = sandbox_report(repo, cwd)
+            if sb and sb[0] == "ok":
+                print(f"ok: {sb[1]}")
+            elif sb:
+                notes.append(sb[1])
     else:
         notes.append("no home repo yet: ask the agent to \"set up my home repo\" (or \"adopt my home repo\")")
     for n in notes:
