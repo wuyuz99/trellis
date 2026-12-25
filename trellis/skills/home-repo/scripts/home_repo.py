@@ -7,6 +7,8 @@ Usage:
   home_repo.py status                 health summary: active tasks, pending, open review proposals, uncommitted, budget, empty files
   home_repo.py check-commit [DIR]     inspect the STAGED diff for emptied/deleted files and likely secrets
                                       (DIR: another git repo, such as a knowledge folder; default: the home repo)
+  home_repo.py check-notes [FILE...]  likely secrets, credentials and IP addresses in the notes just written
+                                      (default: every uncommitted change in the home repo); run after writing notes
   home_repo.py wiki-status [DIR]      knowledge (LLM-Wiki) folder health: pages, pages not in index.md, broken
                                       index links, sources never ingested, last ingest/query/lint (read-only;
                                       DIR default: the `knowledge:` line in the map)
@@ -52,8 +54,48 @@ SECRET_PATTERNS = [
     (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"), "API key (sk-)"),
     (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b"), "Slack token"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "JWT"),
-    (re.compile(r"(?i)\b(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*['\"]?[^\s'\"<>]{8,}"), "credential assignment"),
 ]
+# "password: X", "sudo password is X". The value group is checked by _real_value, so prose ("password: required")
+# and placeholders ("password=$PW", "password: <ask>") pass.
+PASSWORD_RX = re.compile(r"(?i)\b(?:password|passwd|passphrase|pwd)\s*(?:is\s+|[:=]\s*)['\"`]?([^\s'\"`<>]{6,})")
+# token/key assignments: the value must look random (a letter and a digit, not a dotted number), so build numbers,
+# versions and dates ("token: 20261224.1", "build_token=4.2.1") pass. In use, the commit check flagged build numbers.
+TOKEN_RX = re.compile(r"(?i)\b(?:secret|api[_-]?key|access[_-]?key|token)\s*[:=]\s*['\"`]?([^\s'\"`<>]{8,})")
+# IPv4 not inside a longer dotted number (1.2.3.4.5 is a build), not after version/build words, not loopback or
+# unspecified. Private ranges count: staging addresses reached the notes twice.
+IPV4_RX = re.compile(r"(?<![\w.])((?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3})(?![\w.]*\d)(?!\.\w)")
+VERSION_CONTEXT = re.compile(r"(?i)(?:\bv|\bver(?:sion)?|\bbuild|\brelease|\bbuild[-_ ]?(?:no|number)|\bos|\bfirmware|\bkb)[\s:=#-]*$")
+PLACEHOLDER_WORDS = {"required", "protected", "prompt", "prompted", "needed", "manager", "redacted", "hidden",
+                     "changeme", "placeholder", "example", "unknown", "missing", "expired", "optional", "reset"}
+
+
+def _real_value(v: str) -> bool:
+    v = v.strip(".,;:)]}")
+    return bool(v) and v[0] not in "$%{[(*" and v.lower() not in PLACEHOLDER_WORDS and set(v) != {"*"} \
+        and not re.fullmatch(r"x+|\.+|_+", v, re.I)
+
+
+def find_secrets(line: str) -> list[tuple[str, str]]:
+    """(label, matched text) for each likely secret, credential or IP address in one line of notes."""
+    out = [(label, m.group(0)) for rx, label in SECRET_PATTERNS for m in [rx.search(line)] if m]
+    for m in PASSWORD_RX.finditer(line):
+        if _real_value(m.group(1)):
+            out.append(("password", m.group(1)))
+    for m in TOKEN_RX.finditer(line):
+        v = m.group(1)
+        if _real_value(v) and re.search(r"[A-Za-z]", v) and re.search(r"\d", v) and not re.fullmatch(r"[vV]?[\d.\-+]+[a-z]?", v):
+            out.append(("credential assignment", v))
+    for m in IPV4_RX.finditer(line):
+        ip = m.group(1)
+        if ip.startswith(("127.", "0.")) or ip == "255.255.255.255" or VERSION_CONTEXT.search(line[:m.start()]):
+            continue
+        out.append(("IP address", ip))
+    return out
+
+
+def mask(text: str) -> str:
+    """Show enough to find the value, not enough to leak it."""
+    return text[:3] + "…" if len(text) > 6 else "…"
 
 
 # ---------- helpers ----------
@@ -242,6 +284,52 @@ def cmd_status() -> int:
     return 0
 
 
+def secret_findings(diff: str, path: str = "") -> list[str]:
+    """POSSIBLE SECRET lines for the added lines of a -U0 diff (or, with path, a whole file's text)."""
+    found, current = [], path
+    for line in diff.splitlines():
+        if not path:
+            if line.startswith("+++ "):
+                current = line[6:] if line.startswith("+++ b/") else line[4:]
+                continue
+            if not line.startswith("+"):
+                continue
+            line = line[1:]
+        for label, hit in find_secrets(line):
+            found.append(f"POSSIBLE SECRET ({label}) in {current}: {mask(hit)}")
+    return found
+
+
+def cmd_check_notes(args: list[str]) -> int:
+    """Secrets check at write time: the files a routine just wrote (FILE...), or every uncommitted change in the
+    home repo. In use, IPs and a password sat in notes until a commit, or were never caught."""
+    repo = require_repo()
+    findings: list[str] = []
+    if args:
+        for a in args:
+            f = Path(a).expanduser()
+            f = f if f.is_absolute() else (repo / f if (repo / f).exists() else Path.cwd() / f)
+            if not f.is_file():
+                print(f"check-notes: no such file: {a}", file=sys.stderr)
+                return 1
+            rel = f.resolve().relative_to(repo.resolve()).as_posix() if _inside(f, repo) else str(f)
+            findings += secret_findings(read(f), rel)
+    elif is_git_repo(repo):
+        if git(repo, "rev-parse", "--verify", "HEAD").strip():
+            findings += secret_findings(git(repo, "diff", "HEAD", "-U0", "--no-color"))
+        for rel in git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0"):
+            if rel and rel.endswith(".md"):
+                findings += secret_findings(read(repo / rel), rel)
+    if findings:
+        print("check-notes found likely secrets or addresses; remove them from the notes now (keep a pointer such as "
+              "\"in the password manager\" instead), then re-run:")
+        for f in findings:
+            print(f"  - {f}")
+        return 2
+    print("check-notes: ok")
+    return 0
+
+
 def cmd_check_commit(args: list[str]) -> int:
     # DIR: another git repo the routines commit to, such as a knowledge folder with its own history.
     # Any folder inside that repo works (its top level is used); a relative DIR that doesn't exist from
@@ -285,12 +373,7 @@ def cmd_check_commit(args: list[str]) -> int:
             elif before >= 10 and after < before / 2:
                 findings.append(f"SHRANK: {label} ({before} -> {after} lines)")
 
-    for line in git(repo, "diff", "--cached", "-U0").splitlines():
-        if line.startswith("+") and not line.startswith("+++"):
-            for rx, label in SECRET_PATTERNS:
-                if rx.search(line):
-                    findings.append(f"POSSIBLE SECRET ({label}): {line[1:80].strip()}...")
-                    break
+    findings += secret_findings(git(repo, "diff", "--cached", "-U0"))
 
     if findings:
         print("check-commit found problems; do not commit until the user confirms:")
@@ -1326,7 +1409,7 @@ if __name__ == "__main__":
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     ARG_COMMANDS = {"lessons": cmd_lessons, "usage": cmd_usage, "journal-expire": cmd_journal_expire,
-                    "rules": cmd_rules, "auto-memory": cmd_auto_memory, "check-commit": cmd_check_commit, "wiki-status": cmd_wiki_status}
+                    "rules": cmd_rules, "auto-memory": cmd_auto_memory, "check-commit": cmd_check_commit, "check-notes": cmd_check_notes, "wiki-status": cmd_wiki_status}
     if len(sys.argv) >= 2 and sys.argv[1] in ARG_COMMANDS:
         try:
             sys.exit(ARG_COMMANDS[sys.argv[1]](sys.argv[2:]))

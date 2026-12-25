@@ -37,6 +37,22 @@ rm -f "$H/tasks/lost-task.md" "$H/tasks/README.md"
 check "status counts open review proposals, not resolved ones" \
   "cp $H/meta/pattern-log.md $T/pl.bak && printf -- '- Open (review): promotions: a\n- Open (review): close: b\n- Resolved (review): demotions: c -> declined\n' >> $H/meta/pattern-log.md && $RUN status | grep -qx 'open review proposals: 2 (see meta/pattern-log.md)'"
 cp "$T/pl.bak" "$H/meta/pattern-log.md" 2>/dev/null
+notes_blocks() { local out; out=$($RUN check-notes "$@"); [ $? = 2 ] && printf '%s\n' "$out" | grep -qF -- "$1"; }
+check "check-notes flags a staging IP in a note just written, masked" \
+  "printf -- '- staging box: 10.20.30.40\n' > $H/tasks/n1.md && out=\$($RUN check-notes tasks/n1.md); [ \$? = 2 ] && echo \"\$out\" | grep -qF 'IP address' && ! echo \"\$out\" | grep -qF '10.20.30.40'"
+check "check-notes flags a sudo password" \
+  "printf -- '- sudo password is hunter22!\n' > $H/tasks/n1.md && $RUN check-notes tasks/n1.md | grep -qF '(password)'"
+check "check-notes passes build numbers, versions and loopback" \
+  "printf -- '- Windows build 10.0.26300.1234, release v2.10.0.1, token: 20261224.1, 127.0.0.1:8080, password: required\n' > $H/tasks/n1.md && $RUN check-notes tasks/n1.md | grep -qx 'check-notes: ok'"
+check "check-notes with no files scans uncommitted notes" \
+  "printf -- '- db at 192.168.1.15\n' > $H/tasks/n2.md && $RUN check-notes | grep -qF 'tasks/n2.md'"
+rm -f "$H/tasks/n1.md" "$H/tasks/n2.md"
+check "check-commit blocks a staged token, masked" \
+  "cd $H && printf -- '- api_key = a8f3k2j9d0s7x\n' > tasks/n3.md && git add tasks/n3.md && out=\$($RUN check-commit); [ \$? = 2 ] && echo \"\$out\" | grep -qF 'credential assignment' && ! echo \"\$out\" | grep -qF 'a8f3k2j9d0s7x'"
+(cd "$H" && git reset -q && rm -f tasks/n3.md)
+check "check-commit passes staged build numbers" \
+  "cd $H && printf -- '- build 2026.12.24.1, build_token=4.2.1-rc1, OS 10.0.19045.5247\n' > tasks/n3.md && git add tasks/n3.md && $RUN check-commit | grep -qx 'check-commit: ok'"
+(cd "$H" && git reset -q && rm -f tasks/n3.md)
 check "lessons --lint runs"                 "$RUN lessons --lint"
 check "lessons --repo runs"                 "$RUN lessons --repo /work/orders-api"
 check "journal-expire runs"                 "$RUN journal-expire"

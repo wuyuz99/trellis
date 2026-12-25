@@ -6,7 +6,7 @@ Every commit to the home repo goes through this, including the commits other rou
 2. Run `python3 <skill-dir>/scripts/home_repo.py check-commit`. It looks at the staged diff for:
    - files deleted, or reduced to zero or near-zero lines
    - files that lost more than half their lines
-   - likely secrets (keys, tokens, private keys, passwords in assignments)
+   - likely secrets (keys, tokens, private keys, passwords, IP addresses). Matches are shown masked. Version and build numbers aren't flagged. The routines already ran `check-notes` when they wrote the notes, so a finding here means something got past that: remove it, don't commit it.
 3. If it reports anything, **stop**, show the findings, and ask. Don't commit "to fix later".
    - **Deletions the user already approved** in this session (e.g. journal files they agreed to expire during a review) are expected. Don't ask about them a second time; commit them in their own commit with a message that says what was removed and why (`review: expire journals 2026-09-02 (task closed, digest in archive)`). Ask only about findings that weren't part of what they approved.
    - If some files pass and one doesn't, you can unstage the flagged file (`git restore --staged <file>`), re-run the check, and commit the rest. Say clearly what was held back.
