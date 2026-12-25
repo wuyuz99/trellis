@@ -155,7 +155,7 @@ check "SessionStart ignores a task name inside a longer word" \
 check "SessionStart matches a sub-workspace named <task>-<suffix> to its task" \
   "start /work/export-timeout-review | grep -q 'part of task tasks/export-timeout.md'"
 check "SessionStart matches a worktree named <prefix>-<task> to its task" \
-  "start /work/orders-export-timeout | grep -q 'part of task tasks/export-timeout.md'"
+  "start /work/orders-export-timeout | grep -q 'part of task tasks/export-timeout.md' && start /work/orders-export-timeout-review | grep -q 'part of task tasks/export-timeout.md'"
 printf '# Api\n' > "$H/tasks/api.md"
 check "SessionStart doesn't prefix-match a one-word task name" \
   "! start /work/api-gateway | grep -q 'tasks/api.md' && ! start /work/orders-api | grep -q 'tasks/api.md'"

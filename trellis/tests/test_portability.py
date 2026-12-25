@@ -185,12 +185,16 @@ class PortabilityTest(unittest.TestCase):
                 f"---\nname: {name}\ndescription: about {name}\nmetadata:\n  type: {kind}\n---\n\nbody\n",
                 encoding="utf-8")
 
-        memory("C--work-orders-api", "retry-decision", "project")
+        memory("C--work-orders-api", "retry-decision", "project")  # no transcript: guessed from the name
+        memory("C--work-x", "cache-decision", "project")  # its transcript says it's the task's workspace
+        (projects / "C--work-x/s.jsonl").write_text(
+            json.dumps({"type": "user", "cwd": str(self.home / "work/acme-test-task-review")}) + "\n", encoding="utf-8")
         memory("C--work-orders-api", "terse-replies", "feedback")
         memory("C--work-unrelated", "other-plan", "project")
         result = self.run_helper("auto-memory")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("open tasks: test-task", result.stdout)
+        self.assertIn("open tasks: test-task, guessed from the folder name", result.stdout)
+        self.assertRegex(result.stdout, r"C--work-x[\\/]memory  \(open tasks: test-task\)")
         self.assertIn("retry-decision: about retry-decision", result.stdout)
         self.assertNotIn("terse-replies", result.stdout)
         self.assertNotIn("other-plan", result.stdout)

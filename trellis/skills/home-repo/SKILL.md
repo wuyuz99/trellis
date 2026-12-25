@@ -80,7 +80,7 @@ Several phrases overlap with other skills and built-in behavior. Use the context
 ### Other tools that overlap
 
 If any of these are installed, divide the work rather than duplicating it:
-- **Claude Code auto-memory**: facts about one directory stay there. Decisions about a tracked task go in its task file, even when built-in memory offers to save them mid-task. The review's sweep (`home_repo.py auto-memory`) moves strays and cross-project facts here.
+- **Claude Code auto-memory**: facts about one directory stay there (boundary in section 4). The review's sweep (`home_repo.py auto-memory`) moves strays and cross-project facts here.
 - **claude-md-improver / `/revise-claude-md`** (official `claude-md-management` plugin): it maintains *project* `CLAUDE.md` files. When a lesson is promoted into a project's `CLAUDE.md`, that's a fine tool to do the edit; the lesson's history stays here.
 - **`remember`** (official plugin, daily session logs): if it's installed, don't write a second journal. Treat its logs as the raw journal and only do the condensing (task Next, lessons, archive digest).
 - **Compound engineering** (Every's plugin, `docs/solutions/` inside each project): project-level learnings belong there. Lessons here are personal and cross-project, and can be promoted *into* a project's `docs/solutions/`.
@@ -97,7 +97,7 @@ The task backend (a worktree manager, plain git branches, or none) changes a few
 - **Side effects are part of every routine.** Each routine ends by appending to the journal, routing any lessons to `references/`, and adding a pattern-log line if the system itself caused friction. That's how the repo grows without the user remembering phrases.
 - **The journal is raw material, not knowledge.** Closing a task condenses its journal into the archive, and old journal files expire during a review. What lasts lives in task files, archives and lessons.
 - **Keep `CLAUDE.md` under ~40 lines.** It's loaded every time. Detail belongs in references; when you're tempted to add a line, add a pointer instead.
-- **Auto-memory boundary.** Claude Code's per-directory auto-memory is for facts about that one directory only. Anything cross-project belongs here, and so do a tracked task's decisions and gotchas: they go in its task file, which closing condenses into the archive, even in the middle of work, when built-in memory offers to save them. The startup note says so whenever the folder matches a task. If you see such entries in auto-memory, suggest moving them during a review.
+- **Auto-memory boundary.** Claude Code's per-directory auto-memory is for facts about that one directory only. Anything cross-project belongs here, and so do a tracked task's decisions and gotchas (its task file), even mid-task when built-in memory offers to save them. If you see such entries in auto-memory, suggest moving them during a review.
 
 ## 5. How knowledge builds up
 
