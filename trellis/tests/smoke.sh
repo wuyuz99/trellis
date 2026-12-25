@@ -77,9 +77,9 @@ check "backlog-add inserts below the Format comment, not inside it" \
   "$RUN backlog-add '**p** [parked]: y' && sed -n 5p $H/tasks/backlog.md | grep -qx -- '- \*\*p\*\* \[parked\]: y' && sed -n 4p $H/tasks/backlog.md | grep -qx -- '-->'"
 check "backlog-add --area inserts at the top of that section, or adds the section" \
   "$RUN backlog-add --area work '- **b** [med]: z' && grep -A1 -x '## work' $H/tasks/backlog.md | grep -q 'b\*\* \[med\]' && $RUN backlog-add --area new '**c** [low]: w' && tail -2 $H/tasks/backlog.md | head -1 | grep -qx '## new'"
-printf '\xef\xbb\xbf# Backlog\n- **a** [low]: x\n' > "$H/tasks/backlog.md"
+printf '\357\273\277# Backlog\n- **a** [low]: x\n' > "$H/tasks/backlog.md"
 check "backlog-add keeps a BOM file's title first" \
-  "$RUN backlog-add '**p** [parked]: y' && sed -n 2p $H/tasks/backlog.md | grep -q 'p\*\* \[parked\]' && head -c 3 $H/tasks/backlog.md | od -An -tx1 | grep -q 'ef bb bf'"
+  "$RUN backlog-add '**p** [parked]: y' && sed -n 2p $H/tasks/backlog.md | grep -q 'p\*\* \[parked\]' && [ \"\$(head -c 3 $H/tasks/backlog.md)\" = \"\$(printf '\357\273\277')\" ]"
 cp "$T/backlog.bak" "$H/tasks/backlog.md"
 check "lessons --lint runs"                 "$RUN lessons --lint"
 check "lessons --repo runs"                 "$RUN lessons --repo /work/orders-api"
