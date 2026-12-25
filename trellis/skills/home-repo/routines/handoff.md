@@ -13,3 +13,4 @@ Produce a prompt the user can paste into a fresh session (or another machine) so
    ```
 3. Keep it short. The task file carries the detail; the prompt only points to it.
 4. Append a journal bullet saying a handoff was generated.
+5. **Stop.** Don't start the task's work here, even its first step; the other session owns it now. In past use the session that created a task kept going after handing it off. Carry on here only if the user says so.

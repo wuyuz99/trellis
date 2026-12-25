@@ -224,13 +224,13 @@ TEARDOWN_WORKSPACE = re.compile(r"\|\s*workspace\s+(.+?)\s*(?:\||$)")
 
 
 def teardown_entries(repo: Path) -> list[tuple[str, Path | None]]:
-    """Lines of meta/teardown.md (closes that ran inside their own workspace and couldn't remove it),
-    each with the workspace path it names, if any. Format: templates/lists.md."""
+    """Entries of meta/teardown.md (closes that ran inside their own workspace and couldn't remove it),
+    without the leading "- ", each with the workspace path it names, if any. Format: templates/lists.md."""
     out = []
     for l in read(repo / "meta" / "teardown.md").splitlines():
         if l.startswith("- "):
             m = TEARDOWN_WORKSPACE.search(l)
-            out.append((l, Path(os.path.expanduser(m.group(1).strip("`"))) if m else None))
+            out.append((l[2:].strip(), Path(os.path.expanduser(m.group(1).strip("`"))) if m else None))
     return out
 
 
@@ -241,51 +241,51 @@ STORED_STATUS = re.compile(
     r"(still\s+|now\s+|currently\s+)?(open|merged|closed|approved|passing|failing|green|red|in review|awaiting review)\b")
 
 
+DECISION_LINE = re.compile(r"\s*- \d{4}-\d{2}-\d{2}:")
+STATUS_SHOWN = 8
+
+
 def stored_status(repo: Path) -> list[str]:
     hits = []
     # active.md too: its one-line summaries are where a "PR #412 open" snapshot tends to land.
-    for tf in sorted((repo / "tasks").glob("*.md")):
-        if tf.name == "backlog.md":
-            continue
+    for tf in task_files(repo) + [repo / "tasks" / "active.md"]:
         for n, l in enumerate(read(tf).splitlines(), 1):
             # Decisions are history ("2026-12-01: closed PR 4, because…"), not a status snapshot.
-            if STORED_STATUS.search(l) and not re.match(r"\s*- \d{4}-\d{2}-\d{2}:", l):
+            if STORED_STATUS.search(l) and not DECISION_LINE.match(l):
                 hits.append(f"{tf.name}:{n}")
     return hits
+
+
+def _header_end(lines: list[str], i: int) -> int:
+    """First line at or after i that isn't blank, a Format line or inside an HTML comment."""
+    in_comment = False
+    while i < len(lines):
+        l = lines[i].strip()
+        if in_comment:
+            in_comment = "-->" not in l
+        elif l.startswith("<!--"):
+            in_comment = "-->" not in l[4:]
+        elif not (l == "" or l.lower().startswith(("format:", "> "))):
+            break
+        i += 1
+    return i
 
 
 def backlog_insert(text: str, line: str, area: str | None) -> tuple[str, str]:
     """Return (new text, where). Inserts below the title, blank lines and HTML comments (a Format header),
     never inside them; with an area, at the top of that `## area` section."""
-    lines = text.splitlines()
-    in_comment = False
-
-    def skip_header(i: int) -> int:
-        nonlocal in_comment
-        while i < len(lines):
-            l = lines[i].strip()
-            if in_comment:
-                in_comment = "-->" not in l
-            elif l.startswith("<!--"):
-                in_comment = "-->" not in l[4:]
-            elif not (l == "" or (l.startswith("# ") and i == 0) or l.lower().startswith(("format:", "> "))):
-                break
-            i += 1
-        return i
-
-    if not lines:
-        lines = ["# Backlog"]
+    lines = text.splitlines() or ["# Backlog"]
     if area:
         head = next((i for i, l in enumerate(lines) if l.strip().lower() == f"## {area.lower()}"), None)
         if head is None:
             while lines and not lines[-1].strip():
                 lines.pop()
-            lines += [f"## {area}", line]
-            return "\n".join(lines) + "\n", f"new section ## {area} at the end"
-        i = skip_header(head + 1)
-        where = f"top of ## {area}"
+            lines.append(f"## {area}")
+            i, where = len(lines), f"new section ## {area} at the end"
+        else:
+            i, where = _header_end(lines, head + 1), f"top of ## {area}"
     else:
-        i = skip_header(0)
+        i = _header_end(lines, 1 if lines[0].startswith("# ") else 0)
         where = "top"
     lines.insert(i, line)
     return "\n".join(lines) + "\n", where
@@ -372,13 +372,13 @@ def cmd_status() -> int:
 
     status_lines = stored_status(repo)
     if status_lines:
-        print(f"task files storing status (write how to check it instead): {', '.join(status_lines[:8])}"
-              + (f" … {len(status_lines) - 8} more" if len(status_lines) > 8 else ""))
+        print(f"task files storing status (write how to check it instead): {', '.join(status_lines[:STATUS_SHOWN])}"
+              + (f" … {len(status_lines) - STATUS_SHOWN} more" if len(status_lines) > STATUS_SHOWN else ""))
 
     tear = teardown_entries(repo)
     if tear:
         print(f"pending teardowns: {len(tear)} (see meta/teardown.md; run each from here, verify, drop the line)")
-        gone = [l[2:].strip() for l, ws in tear if ws is not None and not ws.exists()]
+        gone = [l for l, ws in tear if ws is not None and not ws.exists()]
         for g in gone:
             print(f"  workspace already gone, verify the backend and drop the line: {g}")
 
@@ -951,7 +951,7 @@ def print_context(data: dict) -> int:
     doomed = next((l for l, ws in tear if ws is not None and _inside(cwd, ws)), None)
     if doomed:
         lines.append(f"[home-repo] This workspace's task was closed and the workspace is waiting for teardown "
-                     f"(meta/teardown.md: {doomed[2:].strip()[:160]}). Check with the user before working here.")
+                     f"(meta/teardown.md: {doomed[:160]}). Check with the user before working here.")
 
     named, parent, by_repo = match_tasks(repo, cwd)
     pointer = ""
