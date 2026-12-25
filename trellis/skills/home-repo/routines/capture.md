@@ -11,7 +11,7 @@ In real use, explicit capture was rare: most knowledge entered through closing a
 | A preference about how to work | `references/style.md` |
 | A tool or environment fact | `references/environment.md` (or whichever environment reference the repo has) |
 | A pointer to something outside the repo | the relevant index reference: path + what it is + why it matters |
-| Work to do later | `tasks/backlog.md` |
+| Work to do later | `tasks/backlog.md` (insert with `home_repo.py backlog-add`) |
 | Truly unsure | `inbox.md` with a date. A review sorts it. |
 | Status that can be looked up | Nowhere. Say so and explain why. |
 | Secrets, hosts, customer data | Nowhere. Refuse and suggest the proper secret store. |

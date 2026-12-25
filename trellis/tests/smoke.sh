@@ -68,6 +68,16 @@ check "check-commit still finds secrets with color.ui=always" \
 check "check-commit passes staged build numbers" \
   "cd $H && printf -- '- build 2026.12.24.1, build_token=4.2.1-rc1, OS 10.0.19045.5247\n' > tasks/n3.md && git add tasks/n3.md && $RUN check-commit | grep -qx 'check-commit: ok'"
 (cd "$H" && git reset -q && rm -f tasks/n3.md)
+check "status flags a task file storing status, not decisions or how-to-check lines" \
+  "printf '# S\n\n## Next\n- PR #12 is open, CI green\n- 2026-12-01: closed PR 4, because dup\n- check open PRs in every repo\n' > $H/tasks/stat-task.md && out=\$($RUN status) && echo \"\$out\" | grep -q 'storing status.*stat-task.md:4' && ! echo \"\$out\" | grep -qE 'stat-task.md:(5|6)'"
+rm -f "$H/tasks/stat-task.md"
+cp "$H/tasks/backlog.md" "$T/backlog.bak"
+printf '# Backlog\n<!-- Format:\n- **<name>** [p]: what\n-->\n## work\n- **a** [low]: x\n' > "$H/tasks/backlog.md"
+check "backlog-add inserts below the Format comment, not inside it" \
+  "$RUN backlog-add '**p** [parked]: y' && sed -n 5p $H/tasks/backlog.md | grep -qx -- '- \*\*p\*\* \[parked\]: y' && sed -n 4p $H/tasks/backlog.md | grep -qx -- '-->'"
+check "backlog-add --area inserts at the top of that section, or adds the section" \
+  "$RUN backlog-add --area work '- **b** [med]: z' && grep -A1 -x '## work' $H/tasks/backlog.md | grep -q 'b\*\* \[med\]' && $RUN backlog-add --area new '**c** [low]: w' && tail -2 $H/tasks/backlog.md | head -1 | grep -qx '## new'"
+cp "$T/backlog.bak" "$H/tasks/backlog.md"
 check "lessons --lint runs"                 "$RUN lessons --lint"
 check "lessons --repo runs"                 "$RUN lessons --repo /work/orders-api"
 check "journal-expire runs"                 "$RUN journal-expire"

@@ -17,6 +17,9 @@ Usage:
                                       search, recall, and maintain references/lessons.md
   home_repo.py usage [DAYS]           reads vs writes per home-repo file from session transcripts (default 30 days),
                                       plus lesson reinforcement counts from git history
+  home_repo.py backlog-add [--area AREA] LINE
+                                      insert LINE at the top of tasks/backlog.md (or of its `## AREA` section,
+                                      created at the end if missing), below the title and any Format comment
   home_repo.py journal-expire [WEEKS] list journal files older than WEEKS (default 6) whose tasks are all closed
   home_repo.py rules [DAYS]           standing rules the user stated in recent sessions (default 14 days): capture candidates
   home_repo.py auto-memory [--all]    Claude auto-memory "project" entries (decisions) in folders of repos with open
@@ -231,6 +234,86 @@ def teardown_entries(repo: Path) -> list[tuple[str, Path | None]]:
     return out
 
 
+# A task file line that stores status someone will have to look up again (PR/CI/ticket state). Notes should say
+# how to check it instead ("PR: gh pr view 12"). Reported by `status`, never blocking.
+STORED_STATUS = re.compile(
+    r"(?i)\b(PRs?|pull requests?|MRs?|CI|build|pipeline|ticket|issue)\b\s*(#?\d+\s*)?(is|was|are|:|-|—)?\s*"
+    r"(still\s+|now\s+|currently\s+)?(open|merged|closed|approved|passing|failing|green|red|in review|awaiting review)\b")
+
+
+def stored_status(repo: Path) -> list[str]:
+    hits = []
+    # active.md too: its one-line summaries are where a "PR #412 open" snapshot tends to land.
+    for tf in sorted((repo / "tasks").glob("*.md")):
+        if tf.name == "backlog.md":
+            continue
+        for n, l in enumerate(read(tf).splitlines(), 1):
+            # Decisions are history ("2026-12-01: closed PR 4, because…"), not a status snapshot.
+            if STORED_STATUS.search(l) and not re.match(r"\s*- \d{4}-\d{2}-\d{2}:", l):
+                hits.append(f"{tf.name}:{n}")
+    return hits
+
+
+def backlog_insert(text: str, line: str, area: str | None) -> tuple[str, str]:
+    """Return (new text, where). Inserts below the title, blank lines and HTML comments (a Format header),
+    never inside them; with an area, at the top of that `## area` section."""
+    lines = text.splitlines()
+    in_comment = False
+
+    def skip_header(i: int) -> int:
+        nonlocal in_comment
+        while i < len(lines):
+            l = lines[i].strip()
+            if in_comment:
+                in_comment = "-->" not in l
+            elif l.startswith("<!--"):
+                in_comment = "-->" not in l[4:]
+            elif not (l == "" or (l.startswith("# ") and i == 0) or l.lower().startswith(("format:", "> "))):
+                break
+            i += 1
+        return i
+
+    if not lines:
+        lines = ["# Backlog"]
+    if area:
+        head = next((i for i, l in enumerate(lines) if l.strip().lower() == f"## {area.lower()}"), None)
+        if head is None:
+            while lines and not lines[-1].strip():
+                lines.pop()
+            lines += [f"## {area}", line]
+            return "\n".join(lines) + "\n", f"new section ## {area} at the end"
+        i = skip_header(head + 1)
+        where = f"top of ## {area}"
+    else:
+        i = skip_header(0)
+        where = "top"
+    lines.insert(i, line)
+    return "\n".join(lines) + "\n", where
+
+
+def cmd_backlog_add(args: list[str]) -> int:
+    area = None
+    if args[:1] == ["--area"]:
+        if len(args) < 2:
+            raise ValueError("--area needs a name")
+        area, args = args[1], args[2:]
+    line = " ".join(args).strip()
+    if not line:
+        raise ValueError("usage: backlog-add [--area AREA] LINE")
+    if not line.startswith("- "):
+        line = "- " + line
+    repo = require_repo()
+    p = repo / "tasks" / "backlog.md"
+    raw = p.read_bytes().decode("utf-8") if p.exists() else ""
+    new, where = backlog_insert(raw.replace("\r\n", "\n"), line, area)
+    if "\r\n" in raw:
+        new = new.replace("\n", "\r\n")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(new.encode("utf-8"))
+    print(f"added to tasks/backlog.md ({where}): {line}")
+    return 0
+
+
 # ---------- commands ----------
 
 def cmd_locate() -> int:
@@ -286,6 +369,12 @@ def cmd_status() -> int:
     open_review = [l for l in read(repo / "meta" / "pattern-log.md").splitlines() if l.startswith("- Open (review):")]
     if open_review:
         print(f"open review proposals: {len(open_review)} (see meta/pattern-log.md)")
+
+    status_lines = stored_status(repo)
+    if status_lines:
+        print(f"task files storing status (write how to check it instead): {', '.join(status_lines[:8])}"
+              + (f" … {len(status_lines) - 8} more" if len(status_lines) > 8 else ""))
+
     tear = teardown_entries(repo)
     if tear:
         print(f"pending teardowns: {len(tear)} (see meta/teardown.md; run each from here, verify, drop the line)")
@@ -1463,7 +1552,7 @@ if __name__ == "__main__":
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     ARG_COMMANDS = {"lessons": cmd_lessons, "usage": cmd_usage, "journal-expire": cmd_journal_expire,
-                    "rules": cmd_rules, "auto-memory": cmd_auto_memory, "check-commit": cmd_check_commit, "check-notes": cmd_check_notes, "wiki-status": cmd_wiki_status}
+                    "rules": cmd_rules, "auto-memory": cmd_auto_memory, "backlog-add": cmd_backlog_add, "check-commit": cmd_check_commit, "check-notes": cmd_check_notes, "wiki-status": cmd_wiki_status}
     if len(sys.argv) >= 2 and sys.argv[1] in ARG_COMMANDS:
         try:
             sys.exit(ARG_COMMANDS[sys.argv[1]](sys.argv[2:]))

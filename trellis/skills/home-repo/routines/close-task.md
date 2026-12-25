@@ -4,9 +4,11 @@ The most-used and most valuable routine. It's also where a skipped step happened
 
 The same steps apply to one task, a list ("close X, Y, Z"), or every merged task ("close merged tasks": find tasks whose PRs have merged, list them, and confirm the list before going ahead).
 
+**Before offering a close** (from review, start-day, "is this done?", or a merged PR you noticed), run step 1 for **every** repo on the task's `Repos:` line and every workspace it has, not just the one in front of you. In past use a close was offered after checking only some of a task's repos. Offer the close only when every repo is clean; otherwise say what is still open where.
+
 ## Checklist (per task)
 
-1. **Safety check (look it up, don't trust stored status).**
+1. **Safety check, per repo (look it up, don't trust stored status).** For each repo on the `Repos:` line and each workspace:
    - PR state: merged / open / none.
    - Unlanded work: local commits not pushed, and branches whose name differs from the upstream they track. Check the upstream itself, not just matching names.
    - Uncommitted changes in the worktree.
@@ -19,7 +21,7 @@ The same steps apply to one task, a list ("close X, Y, Z"), or every merged task
 3. **Route what was learned:**
    - Lessons and gotchas that apply beyond this task → `references/lessons.md`, using the format in `references/knowledge.md`. Run `home_repo.py lessons --find "<keywords>"` first; if a matching lesson exists, **reinforce** it (seen +1, last = today) instead of adding a duplicate.
    - If a lesson reaches `seen: 3`, or this task showed one was costly, mention it as a promotion candidate in the report (don't promote without the user's OK).
-   - Follow-ups → `tasks/backlog.md`, not a new task, unless the user wants to start one now.
+   - Follow-ups → `tasks/backlog.md` via `home_repo.py backlog-add [--area <area>] "<line>"`, not a new task, unless the user wants to start one now.
    - **Standing rules the user stated** while working on this task ("no commit without my approval", "never post PR comments automatically"): run `home_repo.py rules 3` and pick out the ones from this task's sessions. Propose where each belongs (`capture.md` placement table) and save the ones the user confirms. Users don't ask for these to be saved; past use showed them being lost.
 4. **Update lists:** remove the task from `tasks/active.md`, and delete `tasks/<task>.md` now that the archive holds it.
 5. **Clean up the backend** per `references/backends.md`. Some tools won't remove a task while it still has worktrees, so stop and clean those first. Run teardown commands from outside the home repo and never redirect their output into it (a teardown log once landed in the repo root).

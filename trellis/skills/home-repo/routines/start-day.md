@@ -8,6 +8,7 @@ Goal: in under a minute, the user knows what's on, and the agent has loaded the 
    - Open review proposals (`status` counts the `Open (review):` lines in `meta/pattern-log.md`): say how many, and offer to settle them one group at a time (`review.md` step 11) or leave them for later. Don't ask about all of them unprompted.
    - Pending teardowns in `meta/teardown.md` (closes that ran inside their own workspace): the user already approved those closes, so run them now, one at a time, from the home repo. Before each, re-check the workspace for work added since the close (uncommitted changes, unpushed commits); if there is any, stop and ask. After each, verify as in `close-task.md` step 6 (backend no longer lists it, directories gone), then drop the line. A line whose workspace is already gone (`status` says so) only needs the verify. Leave a line in place, with the reason, if its teardown fails.
    - Uncommitted changes from an earlier day: offer to commit them through `commit.md`.
+   - Task files storing status (`status` names the lines): offer to rewrite each as how to check it (`PR: gh pr view 12`), and look the status up now instead.
    - Empty or truncated files: say so before anything else. In past use this caught a commit that had emptied a planning file.
 3. Read `tasks/active.md` and the **latest** journal file only. Don't read older journals unless asked.
 4. If the backend has live state (open PRs, the worktree tool's task list), look it up now rather than trusting anything stored.

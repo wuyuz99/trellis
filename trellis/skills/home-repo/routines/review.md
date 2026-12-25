@@ -8,7 +8,7 @@ Work through these steps and report a short summary at the end. If the user asks
 
 1. **Reconcile tasks with reality.** Compare `tasks/active.md` and `tasks/backlog.md` with the backend's live list (worktree tasks / branches / open PRs).
    - Backend tasks with no task file or backlog entry: list them and ask whether to track, close or ignore each one.
-   - Active tasks whose PR has merged: offer to close them (`close-task.md`, bulk mode).
+   - Active tasks whose PR has merged: check every repo of the task first ("Before offering a close" in `close-task.md`), then offer to close the ones that are clean (bulk mode) and say what is still open for the rest.
    - Look for skipped steps from earlier closings (e.g. archived tasks whose workspace still exists). Run any pending teardowns in `meta/teardown.md` as in `start-day.md`, and add an archived task's leftover workspace there if the user doesn't want it removed right now.
 2. **Catch up pending sessions** in `meta/pending.md` (see `end-session.md`).
 3. **Sort the inbox**, if one exists. Move each item to references or backlog, or delete it.
