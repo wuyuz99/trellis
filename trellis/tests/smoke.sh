@@ -77,6 +77,9 @@ check "backlog-add inserts below the Format comment, not inside it" \
   "$RUN backlog-add '**p** [parked]: y' && sed -n 5p $H/tasks/backlog.md | grep -qx -- '- \*\*p\*\* \[parked\]: y' && sed -n 4p $H/tasks/backlog.md | grep -qx -- '-->'"
 check "backlog-add --area inserts at the top of that section, or adds the section" \
   "$RUN backlog-add --area work '- **b** [med]: z' && grep -A1 -x '## work' $H/tasks/backlog.md | grep -q 'b\*\* \[med\]' && $RUN backlog-add --area new '**c** [low]: w' && tail -2 $H/tasks/backlog.md | head -1 | grep -qx '## new'"
+printf '\xef\xbb\xbf# Backlog\n- **a** [low]: x\n' > "$H/tasks/backlog.md"
+check "backlog-add keeps a BOM file's title first" \
+  "$RUN backlog-add '**p** [parked]: y' && sed -n 2p $H/tasks/backlog.md | grep -q 'p\*\* \[parked\]' && head -c 3 $H/tasks/backlog.md | od -An -tx1 | grep -q 'ef bb bf'"
 cp "$T/backlog.bak" "$H/tasks/backlog.md"
 check "lessons --lint runs"                 "$RUN lessons --lint"
 check "lessons --repo runs"                 "$RUN lessons --repo /work/orders-api"
@@ -296,6 +299,9 @@ check "SessionStart shows pending teardowns only in the home repo" \
   "! start /work/orders-api | grep -q 'pending teardown' && start $HN | grep -q '2 pending teardown(s)'"
 check "SessionStart warns inside a workspace waiting for teardown" \
   "start $(native "$T/ws/old-task/sub") | grep -q 'waiting for teardown' && ! start /work/orders-api | grep -q 'waiting for teardown'"
+printf -- '- 2026-12-01 10:00 | task br-task | workspace - | run from %s: `git branch -D br-task`\n' "$HN" > "$H/meta/teardown.md"
+check "a branch-only teardown (workspace -) is listed, not flagged as gone" \
+  "out=\$($RUN status) && echo \"\$out\" | grep -q 'pending teardowns: 1' && ! echo \"\$out\" | grep -q 'already gone'"
 rm -f "$H/meta/teardown.md"
 check "no teardown lines without meta/teardown.md" "! $RUN status | grep -q 'pending teardowns'"
 mkdir -p "$T/empty/cwd"

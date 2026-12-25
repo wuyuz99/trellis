@@ -230,8 +230,19 @@ def teardown_entries(repo: Path) -> list[tuple[str, Path | None]]:
     for l in read(repo / "meta" / "teardown.md").splitlines():
         if l.startswith("- "):
             m = TEARDOWN_WORKSPACE.search(l)
-            out.append((l[2:].strip(), Path(os.path.expanduser(m.group(1).strip("`"))) if m else None))
+            out.append((l[2:].strip(), _workspace_path(m.group(1)) if m else None))
     return out
+
+
+def _workspace_path(raw: str) -> Path | None:
+    """A teardown line's workspace: None for "-" (a branch-only teardown has no directory of its own), and a
+    Git Bash path (/c/Users/...) read as C:/Users/... on Windows, where Python would otherwise see C:\\c\\Users."""
+    raw = os.path.expanduser(raw.strip("`").strip())
+    if raw in ("", "-"):
+        return None
+    if os.name == "nt" and re.match(r"^/[a-zA-Z](/|$)", raw):
+        raw = f"{raw[1]}:/{raw[3:]}"
+    return Path(raw)
 
 
 # A task file line that stores status someone will have to look up again (PR/CI/ticket state). Notes should say
@@ -304,12 +315,14 @@ def cmd_backlog_add(args: list[str]) -> int:
         line = "- " + line
     repo = require_repo()
     p = repo / "tasks" / "backlog.md"
-    raw = p.read_bytes().decode("utf-8") if p.exists() else ""
+    data = p.read_bytes() if p.exists() else b""
+    bom = data.startswith(b"\xef\xbb\xbf")  # PowerShell's Out-File and > write one
+    raw = data.decode("utf-8-sig")
     new, where = backlog_insert(raw.replace("\r\n", "\n"), line, area)
     if "\r\n" in raw:
         new = new.replace("\n", "\r\n")
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_bytes(new.encode("utf-8"))
+    p.write_bytes(new.encode("utf-8-sig" if bom else "utf-8"))
     print(f"added to tasks/backlog.md ({where}): {line}")
     return 0
 
@@ -377,7 +390,7 @@ def cmd_status() -> int:
 
     tear = teardown_entries(repo)
     if tear:
-        print(f"pending teardowns: {len(tear)} (see meta/teardown.md; run each from here, verify, drop the line)")
+        print(f"pending teardowns: {len(tear)} (see meta/teardown.md; run each from its 'run from' directory, verify, drop the line)")
         gone = [l for l, ws in tear if ws is not None and not ws.exists()]
         for g in gone:
             print(f"  workspace already gone, verify the backend and drop the line: {g}")
@@ -984,10 +997,11 @@ def print_context(data: dict) -> int:
         since = f" (oldest {oldest})" if oldest else ""
         lines.append(f"[home-repo] {len(pend)} earlier session(s) ended without a journal entry{since}; "
                      "offer to catch up (end-session.md, \"Catching up\").")
-    # Same for teardowns: they run from the home repo, never from inside the workspace being removed.
+    # Same for teardowns: listed in the home repo; each runs from its own "run from" directory, never inside
+    # the workspace being removed or the home repo.
     if tear and _inside(cwd, repo):
         lines.append(f"[home-repo] {len(tear)} pending teardown(s) from closes run inside their own workspace "
-                     "(meta/teardown.md); run each, verify it, drop the line (start-day.md).")
+                     "(meta/teardown.md); run each from its 'run from' directory, verify it, drop the line (start-day.md).")
     print("\n".join(lines))
     return 0
 

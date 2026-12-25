@@ -46,4 +46,4 @@
 ```
 - YYYY-MM-DD HH:MM | task <task> | workspace <absolute path> | run from <dir>: `<exact teardown command>`
 ```
-The `workspace` field is read by `status` and the SessionStart hook; keep it an absolute path. Drop the line once the teardown is verified.
+The `workspace` field is read by `status` and the SessionStart hook; keep it an absolute path. Record only a directory the teardown removes (a worktree or a workspace tool's folder); for a branch-only teardown (`git switch -c`, no worktree) write `workspace -`, and the verify checks the branch is gone instead. Run the command from its `run from` directory, never from the home repo. Drop the line once the teardown is verified.
