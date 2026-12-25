@@ -149,7 +149,7 @@ check "SessionStart names the only open task for the repo" \
   "start /work/orders-api | grep -q 'Open task in this repo: tasks/export-timeout.md'"
 check "SessionStart says where the task's decisions go" \
   "start /work/orders-api | grep -q 'Record its decisions and gotchas there'"
-check "auto-memory runs"                    "$RUN auto-memory | grep -q 'project entr'"
+check "auto-memory runs"                    "$RUN auto-memory | grep -q 'entr.* listed'"
 check "SessionStart ignores a task name inside a longer word" \
   "! start /work/myexport-timeout | grep -q 'tasks/export-timeout.md'"
 check "SessionStart matches a sub-workspace named <task>-<suffix> to its task" \

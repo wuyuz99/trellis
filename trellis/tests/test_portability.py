@@ -191,6 +191,7 @@ class PortabilityTest(unittest.TestCase):
             json.dumps({"type": "user", "cwd": str(self.home / "work/acme-test-task-review")}) + "\n", encoding="utf-8")
         memory("C--work-orders-api", "terse-replies", "feedback")
         memory("C--work-unrelated", "other-plan", "project")
+        memory("C--work-orders-api-gateway", "gateway-plan", "project")  # "-api" isn't the last component
         result = self.run_helper("auto-memory")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("open tasks: test-task, guessed from the folder name", result.stdout)
@@ -198,8 +199,11 @@ class PortabilityTest(unittest.TestCase):
         self.assertIn("retry-decision: about retry-decision", result.stdout)
         self.assertNotIn("terse-replies", result.stdout)
         self.assertNotIn("other-plan", result.stdout)
-        self.assertIn("1 more in 1 folder(s) with no open task", result.stdout)
-        self.assertIn("other-plan", self.run_helper("auto-memory", "--all").stdout)
+        self.assertNotIn("gateway-plan", result.stdout)
+        self.assertIn("2 more in 2 folder(s) with no open task", result.stdout)
+        result = self.run_helper("auto-memory", "--all").stdout
+        self.assertIn("[project] other-plan", result)
+        self.assertIn("[feedback] terse-replies", result)
         result = self.run_helper("auto-memory", "--agent", "codex")
         self.assertIn("no Claude auto-memory", result.stdout)
 

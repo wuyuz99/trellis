@@ -17,7 +17,7 @@ Usage:
   home_repo.py journal-expire [WEEKS] list journal files older than WEEKS (default 6) whose tasks are all closed
   home_repo.py rules [DAYS]           standing rules the user stated in recent sessions (default 14 days): capture candidates
   home_repo.py auto-memory [--all]    Claude auto-memory "project" entries (decisions) in folders of repos with open
-                                      tasks, to move into task files (--all: every folder)
+                                      tasks, to move into task files (--all: every folder and every type)
   home_repo.py hook-session-start     (hook) print a short context note for a new session
   home_repo.py hook-session-end       (hook) record an unjournaled session in meta/pending.md
   home_repo.py context                print task pointers and lessons without hook input
@@ -1090,9 +1090,11 @@ def cmd_auto_memory(args: list[str]) -> int:
             if f.name == "MEMORY.md":
                 continue
             fm = _frontmatter(read(f))
-            if fm.get("type") == "project":
+            kind = fm.get("type", "?")
+            if kind == "project" or show_all:  # --all also lists other types: the cross-project sweep needs them
                 day = dt.date.fromtimestamp(f.stat().st_mtime).isoformat()
-                entries.append(f"  - {fm.get('name', f.stem)}: {fm.get('description', '')[:160]}  ({f.name}, {day})")
+                entries.append(f"  - [{kind}] {fm.get('name', f.stem)}: {fm.get('description', '')[:160]}"
+                               f"  ({f.name}, {day})")
         if not entries:
             continue
         # The same tiers as the startup pointer; every by-repo match counts, since memory is kept per repo.
@@ -1102,10 +1104,13 @@ def cmd_auto_memory(args: list[str]) -> int:
             named, parent, by_repo = match_tasks(repo, cwd)
             matched = [Path(rel).stem for rel in named + [r for _, r in parent] + by_repo]
         else:
+            # Like match_tasks, as far as a flattened name allows: a 2+ word task name as a whole dash run,
+            # a one-word task name or a repo as the last component ("/" and "-" can't be told apart here).
             folder = mem.parent.name.lower()
+            flat = lambda n: re.sub(r"[^a-z0-9]", "-", n.lower())
             matched = [tf.stem for tf in task_files(repo)
-                       if any(folder.endswith("-" + re.sub(r"[^a-z0-9]", "-", n))
-                              for n in task_repos(tf) | ({tf.stem.lower()} if "-" in tf.stem else set()))]
+                       if ("-" in tf.stem and f"-{flat(tf.stem)}-" in f"{folder}-")
+                       or any(folder.endswith("-" + flat(n)) for n in task_repos(tf) | {tf.stem})]
         if not matched and not show_all:
             hidden, hidden_dirs = hidden + len(entries), hidden_dirs + 1
             continue
@@ -1113,7 +1118,7 @@ def cmd_auto_memory(args: list[str]) -> int:
         label = ("open tasks: " + ", ".join(matched) if matched else "no open task") + ("" if cwd else ", guessed from the folder name")
         print(f"{mem}  ({label})")
         print("\n".join(entries))
-    print(f"{shown} project entr{'y' if shown == 1 else 'ies'} listed; review.md step 6 says what to do with them.")
+    print(f"{shown} entr{'y' if shown == 1 else 'ies'} listed; review.md step 6 says what to do with them.")
     if hidden:
         print(f"{hidden} more in {hidden_dirs} folder(s) with no open task (auto-memory --all).")
     return 0
