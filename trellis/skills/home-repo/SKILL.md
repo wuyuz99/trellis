@@ -90,7 +90,7 @@ The task backend (a worktree manager, plain git branches, or none) changes a few
 ## 4. Rules that apply everywhere
 
 - **Never store what can be looked up.** That includes PR status, ticket state, branch lists and CI results. Store the *why*, decisions, gotchas and next steps, and look status up when it's asked for. Stored status goes stale and then misleads.
-- **No secrets, credentials, hostnames/IPs or customer data.** Don't search the repo for access details either; it deliberately doesn't hold them. Ask the user or use the proper tool.
+- **No secrets, credentials, hostnames/IPs or customer data.** Don't search the repo for access details either; it deliberately doesn't hold them. Ask the user or use the proper tool. Routines that write notes run `home_repo.py check-notes` on what they wrote, to catch what slips in from transcripts.
 - **Timestamps come from the clock** (`home_repo.py now`). Never guess one.
 - **Parallel sessions are normal.** Append to journal and pattern-log; edit only the task file you own; re-read a shared file just before you edit it.
 - **Commit only on request or as a routine's final step**, and always through `routines/commit.md`. It guards against emptied files.

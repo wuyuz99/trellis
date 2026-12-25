@@ -27,7 +27,8 @@ The same steps apply to one task, a list ("close X, Y, Z"), or every merged task
 6. **Verify.** Run `home_repo.py status`, and confirm the backend no longer lists the task **and** that its workspace directories are gone from disk. In past use, teardown ran but left workspaces behind in 2 of 5 closes, and the close still reported success. If anything remains, mark the step "needs attention" in the report; don't call the close done.
 7. **Journal:** `## <task> HH:MM` with "closed; PR <ref>; <one-line outcome>".
 8. **Pattern log:** if any step caused friction, add `- Friction: <one-liner>`.
-9. **Commit** through `commit.md` (one commit for a bulk close).
+9. **Secrets check:** run `home_repo.py check-notes <files you wrote>` (archive, lessons, backlog, journal) and remove what it flags (`capture.md`).
+10. **Commit** through `commit.md` (one commit for a bulk close).
 
 ## Report
 

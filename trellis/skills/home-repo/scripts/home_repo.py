@@ -4,9 +4,11 @@
 Usage:
   home_repo.py locate                 print the home repo path (exit 1 if not found)
   home_repo.py now                    print local date and time for journal headings
-  home_repo.py status                 health summary: active tasks, pending, uncommitted, budget, empty files
+  home_repo.py status                 health summary: active tasks, pending, open review proposals, uncommitted, budget, empty files
   home_repo.py check-commit [DIR]     inspect the STAGED diff for emptied/deleted files and likely secrets
                                       (DIR: another git repo, such as a knowledge folder; default: the home repo)
+  home_repo.py check-notes [FILE...]  likely secrets, credentials and IP addresses in the notes just written
+                                      (default: every uncommitted change in the home repo); run after writing notes
   home_repo.py wiki-status [DIR]      knowledge (LLM-Wiki) folder health: pages, pages not in index.md, broken
                                       index links, sources never ingested, last ingest/query/lint (read-only;
                                       DIR default: the `knowledge:` line in the map)
@@ -21,13 +23,14 @@ Usage:
   home_repo.py hook-session-start     (hook) print a short context note for a new session
   home_repo.py hook-session-end       (hook) record an unjournaled session in meta/pending.md
   home_repo.py context                print task pointers and lessons without hook input
-  home_repo.py doctor                 check this skill's installation (complete, not nested, Python, git, home repo)
+  home_repo.py doctor                 check this skill's installation (complete, not nested, Python, git, home repo, can write to it)
 
 Append --agent codex|gemini|other outside Claude Code (transcript metrics are then unavailable).
 """
 from __future__ import annotations
 
 import datetime as dt
+import ipaddress
 import json
 import os
 import re
@@ -52,8 +55,55 @@ SECRET_PATTERNS = [
     (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"), "API key (sk-)"),
     (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b"), "Slack token"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "JWT"),
-    (re.compile(r"(?i)\b(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*['\"]?[^\s'\"<>]{8,}"), "credential assignment"),
 ]
+# "password: X", "sudo password is X". The value group is checked by _real_value, so prose ("password: required")
+# and placeholders ("password=$PW", "password: <ask>") pass.
+PASSWORD_RX = re.compile(r"(?i)(?<![a-z])(?:password|passwd|passphrase|pwd)\s*(?:is\s+|[:=]\s*)['\"`]?([^\s'\"`<>]{6,})")
+# token/key assignments, env-var style included (DB_PASSWORD=, GITHUB_TOKEN=). Values that are numbers, versions or
+# dates ("token: 20261224.1", "build_token=4.2.1-rc1") pass: in use, the commit check flagged build numbers. So do
+# short lowercase words ("token: refreshed"); a letters-only value counts when it's mixed case or 16+ characters.
+TOKEN_RX = re.compile(r"(?i)(?<![a-z])(?:secret|api[_-]?key|access[_-]?key|token)\s*[:=]\s*['\"`]?([^\s'\"`<>]{8,})")
+# IPv4 not inside a longer dotted number (1.2.3.4.5 is a build), not after version/build words, not loopback or
+# unspecified. Private ranges count: staging addresses reached the notes twice.
+IPV4_RX = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w.]*\d|\.\w)")
+VERSION_CONTEXT = re.compile(r"(?i)(?:\bv|\bver(?:sion)?|\bbuild|\brelease|\bbuild[-_ ]?(?:no|number)|\bos|\bfirmware|\bkb)[\s:=#-]*$")
+PLACEHOLDER_WORDS = {"required", "protected", "prompt", "prompted", "needed", "manager", "redacted", "hidden",
+                     "changeme", "placeholder", "example", "unknown", "missing", "expired", "optional", "reset"}
+
+
+def _real_value(v: str) -> bool:
+    v = v.strip(".,;:)]}")
+    return bool(v) and v[0] not in "$%{[(*" and v.lower() not in PLACEHOLDER_WORDS and not re.fullmatch(r"x+|_+", v, re.I)
+
+
+def find_secrets(line: str) -> list[tuple[str, str]]:
+    """(label, matched text) for each likely secret, credential or IP address in one line of notes."""
+    out = [(label, m.group(0)) for rx, label in SECRET_PATTERNS if (m := rx.search(line))]
+    for m in PASSWORD_RX.finditer(line):
+        if _real_value(m.group(1)):
+            out.append(("password", m.group(1)))
+    for m in TOKEN_RX.finditer(line):
+        v = m.group(1).rstrip(".,;:)]}")
+        version = re.fullmatch(r"[vV]?\d+(?:[.\-/]\d+)*(?:[-+][\w.]+)?", v)
+        looks_real = re.search(r"\d", v) or (v.lower() != v and v.upper() != v) or len(v) >= 16
+        if _real_value(v) and not version and looks_real:
+            out.append(("credential assignment", v))
+    for m in IPV4_RX.finditer(line):
+        try:
+            ip = ipaddress.IPv4Address(m.group(1))
+        except ValueError:  # an octet over 255: not an address
+            continue
+        if ip.is_loopback or ip.packed[0] == 0 or ip.is_reserved or VERSION_CONTEXT.search(line[:m.start()]):
+            continue
+        out.append(("IP address", m.group(1)))
+    return out
+
+
+def mask(text: str, label: str = "") -> str:
+    """Show enough to find the value, not enough to leak it."""
+    if label in ("password", "credential assignment"):  # no prefix: 3 characters can be half a short password
+        return f"… ({len(text)} characters)"
+    return text[:3] + "…" if len(text) > 6 else "…"
 
 
 # ---------- helpers ----------
@@ -119,6 +169,15 @@ def git(repo: Path, *args: str, check: bool = False) -> str:
     if check and r.returncode != 0:
         raise RuntimeError(r.stderr.strip())
     return r.stdout
+
+
+def git_toplevel(path: Path) -> Path | None:
+    """The top folder of the git repo containing path, or None (works for any folder, unlike git())."""
+    if not path.is_dir():
+        return None
+    top = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True,
+                         text=True, encoding="utf-8", errors="replace")
+    return Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else None
 
 
 def read(p: Path) -> str:
@@ -208,6 +267,11 @@ def cmd_status() -> int:
     if pend:
         print(f"pending unjournaled sessions: {len(pend)} (see meta/pending.md)")
 
+    # Review proposals nobody answered (in use, a review's four groups were all left open): carried to the next start-day.
+    open_review = [l for l in read(repo / "meta" / "pattern-log.md").splitlines() if l.startswith("- Open (review):")]
+    if open_review:
+        print(f"open review proposals: {len(open_review)} (see meta/pattern-log.md)")
+
     porcelain = git(repo, "status", "--porcelain").splitlines()
     if porcelain:
         last = git(repo, "log", "-1", "--format=%cd", "--date=short").strip() or "never"
@@ -237,6 +301,62 @@ def cmd_status() -> int:
     return 0
 
 
+def added_lines(diff: str):
+    """(file, line) for each added line of a -U0 diff."""
+    current = ""
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else line[4:]
+        elif line.startswith("+"):
+            yield current, line[1:]
+
+
+def secret_findings(lines) -> list[str]:
+    """POSSIBLE SECRET lines (masked) for (file, line) pairs."""
+    return [f"POSSIBLE SECRET ({label}) in {name}: {mask(hit, label)}"
+            for name, line in lines for label, hit in find_secrets(line)]
+
+
+def file_lines(f: Path, name: str):
+    return ((name, line) for line in read(f).splitlines())
+
+
+def cmd_check_notes(args: list[str]) -> int:
+    """Secrets check at write time: the files a routine just wrote (FILE...), or every uncommitted change in the
+    home repo. In use, IPs and a password sat in notes until a commit, or were never caught."""
+    repo = require_repo()
+    findings: list[str] = []
+    if args:
+        for a in args:
+            f = Path(a).expanduser()
+            if not f.is_absolute():
+                f = repo / f if (repo / f).exists() else Path.cwd() / f
+            if not f.is_file():
+                print(f"check-notes: no such file: {a}", file=sys.stderr)
+                return 1
+            f = f.resolve()
+            rel = f.relative_to(repo.resolve()).as_posix() if _inside(f, repo) else str(f)
+            findings += secret_findings(file_lines(f, rel))
+    elif is_git_repo(repo):
+        # no commit yet: staged notes are in neither `diff HEAD` nor the untracked list
+        base = ["HEAD"] if git(repo, "rev-parse", "--verify", "HEAD").strip() else ["--cached"]
+        findings += secret_findings(added_lines(git(repo, "diff", *base, "-U0", "--no-color")))
+        for rel in git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0"):
+            if rel and rel.endswith(".md"):
+                findings += secret_findings(file_lines(repo / rel, rel))
+    else:  # no git to say what changed: check every note
+        for f in sorted(repo.rglob("*.md")):
+            findings += secret_findings(file_lines(f, f.relative_to(repo).as_posix()))
+    if findings:
+        print("check-notes found likely secrets or addresses; remove them from the notes now (keep a pointer such as "
+              "\"in the password manager\" instead), then re-run:")
+        for f in findings:
+            print(f"  - {f}")
+        return 2
+    print("check-notes: ok")
+    return 0
+
+
 def cmd_check_commit(args: list[str]) -> int:
     # DIR: another git repo the routines commit to, such as a knowledge folder with its own history.
     # Any folder inside that repo works (its top level is used); a relative DIR that doesn't exist from
@@ -245,9 +365,7 @@ def cmd_check_commit(args: list[str]) -> int:
     if args and not repo.is_absolute() and not repo.exists() and locate():
         repo = locate() / repo
     if args:
-        top = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True,
-                             text=True, encoding="utf-8", errors="replace") if repo.is_dir() else None
-        repo = Path(top.stdout.strip()) if top and top.returncode == 0 and top.stdout.strip() else repo.resolve()
+        repo = git_toplevel(repo) or repo.resolve()
     if not is_git_repo(repo):
         print(f"check-commit: {repo} is not a git repository; nothing to check")
         return 1
@@ -257,7 +375,7 @@ def cmd_check_commit(args: list[str]) -> int:
     # -z: paths come unquoted (non-ASCII names stay usable). -M30%: a moved file that lost most of its
     # lines still shows as a rename (at git's default 50% it would show as a plain deletion).
     # Entries are status\0path\0, or status\0old\0new\0 for renames/copies.
-    tokens = git(repo, "diff", "--cached", "--name-status", "-z", "-M30%").split("\0")
+    tokens = git(repo, "diff", "--cached", "--no-color", "--name-status", "-z", "-M30%").split("\0")
     i = 0
     while i < len(tokens) and tokens[i]:
         status = tokens[i]
@@ -280,12 +398,7 @@ def cmd_check_commit(args: list[str]) -> int:
             elif before >= 10 and after < before / 2:
                 findings.append(f"SHRANK: {label} ({before} -> {after} lines)")
 
-    for line in git(repo, "diff", "--cached", "-U0").splitlines():
-        if line.startswith("+") and not line.startswith("+++"):
-            for rx, label in SECRET_PATTERNS:
-                if rx.search(line):
-                    findings.append(f"POSSIBLE SECRET ({label}): {line[1:80].strip()}...")
-                    break
+    findings += secret_findings(added_lines(git(repo, "diff", "--cached", "-U0", "--no-color")))
 
     if findings:
         print("check-commit found problems; do not commit until the user confirms:")
@@ -353,11 +466,8 @@ def parse_lesson_line(raw: str) -> dict:
 
 
 def current_repo_name(cwd: Path) -> str | None:
-    top = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"], capture_output=True,
-                         text=True, encoding="utf-8", errors="replace")
-    if top.returncode == 0 and top.stdout.strip():
-        return Path(top.stdout.strip()).name.lower()
-    return None
+    top = git_toplevel(cwd)
+    return top.name.lower() if top else None
 
 
 def lessons_for(repo: Path, cwd: Path) -> list[dict]:
@@ -1133,8 +1243,97 @@ HOST_SKILL_DIRS = {"claude": [".claude/skills"], "codex": [".agents/skills"],
                    "gemini": [".gemini/skills", ".agents/skills"]}
 
 
+
+def _claude_settings(cwd: Path) -> list[tuple[Path, dict]]:
+    """Claude Code settings files that apply here, lowest precedence first (user, then project, then local).
+    Managed settings aren't read; doctor says so when it matters."""
+    roots = [cwd]
+    top = git_toplevel(cwd)
+    if top and top.resolve() != cwd.resolve():
+        roots.append(top)
+    files = [Path.home() / ".claude" / "settings.json"]
+    for name in ("settings.json", "settings.local.json"):
+        files += [r / ".claude" / name for r in reversed(roots)]
+    out, seen = [], set()
+    for f in files:
+        if not f.is_file() or f.resolve() in seen:
+            continue
+        seen.add(f.resolve())
+        try:
+            data = json.loads(read(f))
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            out.append((f, data))
+    return out
+
+
+def _settings_path(entry: str, cwd: Path, rule: bool = False) -> Path | None:
+    """A sandbox path (`~/x`, `/abs`, relative) or an Edit(...) rule path (`~/x`, `//abs`, `/x` = under the
+    project folder, relative) as a folder; both anchor relative paths at the session folder.
+    Trailing globs are dropped; anything with a glob earlier in the path is skipped (no false "covered")."""
+    e = entry.strip().replace("\\", "/")
+    e = re.sub(r"(/\*\*?)+/?$", "", e) or "/"
+    if "*" in e or "?" in e:
+        return None
+    if e.startswith("~"):
+        return Path(os.path.expanduser(e))
+    if e.startswith("//"):
+        return Path(e[1:])
+    if rule and e.startswith("/"):
+        return Path(str(cwd) + "/" + e.lstrip("/"))  # not cwd / e: a drive path would reset the join
+    p = Path(e)
+    return p if p.is_absolute() else cwd / e
+
+
+def sandbox_report(repo: Path, cwd: Path) -> tuple[str, str] | None:
+    """Is Claude Code's Bash sandbox on here, and may it write to the home repo? Returns (level, message), or None
+    when no settings file turns it on. In use, shell writes from worktree sessions exited 1 with no output while
+    editor-tool writes worked (#20): sandboxed commands may write only to the session folder plus allowed paths."""
+    files = _claude_settings(cwd)
+    enabled, where = None, None
+    allowed: list[tuple[str, bool]] = []
+    for f, data in files:
+        sb = data.get("sandbox")
+        if isinstance(sb, dict):
+            if "enabled" in sb:
+                enabled, where = bool(sb["enabled"]), f
+            fs = sb.get("filesystem")
+            if isinstance(fs, dict) and isinstance(fs.get("allowWrite"), list):
+                allowed += [(x, False) for x in fs["allowWrite"] if isinstance(x, str)]
+        perms = data.get("permissions")
+        if isinstance(perms, dict) and isinstance(perms.get("allow"), list):
+            allowed += [(m.group(1), True) for x in perms["allow"]
+                        if isinstance(x, str) and (m := re.fullmatch(r"Edit\((.+)\)", x.strip()))]
+    if not enabled:
+        return None
+    if _inside(cwd, repo):
+        return ("ok", f"Claude Code sandbox on ({where}); this session runs inside the home repo, so it can write there")
+    for a, rule in allowed:
+        ap = _settings_path(a, cwd, rule)
+        if ap is not None and _inside(repo, ap):
+            return ("ok", f"Claude Code sandbox on ({where}); the home repo is writable through `{a}`")
+    fix = json.dumps({"sandbox": {"filesystem": {"allowWrite": [str(repo).replace(os.sep, "/")]}}})
+    return ("warn", f"Claude Code sandbox on ({where}) and the home repo isn't in its writable paths: shell writes "
+                    "and git commits there fail from other project folders (often exit 1 with no message, or "
+                    f"`Read-only file system` / `Operation not permitted`). Add to ~/.claude/settings.json: {fix} "
+                    "(managed settings, if any, can still override this)")
+
+
+def write_probe(repo: Path) -> str | None:
+    """Try to create and delete a file in the home repo from this process. None if it worked, else the error."""
+    target = repo / f".trellis-doctor-{os.getpid()}.tmp"
+    try:
+        target.write_text("probe\n", encoding="utf-8")
+        target.unlink()
+        return None
+    except OSError as e:
+        return e.strerror or type(e).__name__
+
+
 def cmd_doctor() -> int:
-    """Read-only installation check, for any host. Exit 1 if a required piece is missing."""
+    """Installation check, for any host. Read-only apart from one temp file it creates and deletes in the home
+    repo to test that this process may write there. Exit 1 if a required piece is missing."""
     problems, notes = [], []
     skill_md = SKILL_DIR / "SKILL.md"
     print(f"skill folder: {SKILL_DIR}")
@@ -1178,6 +1377,20 @@ def cmd_doctor() -> int:
     repo = locate()
     if repo:
         print(f"ok: home repo at {repo}")
+        cwd = Path.cwd()
+        err = write_probe(repo)
+        if err:
+            host = "Claude Code's sandbox" if AGENT == "claude" else "the agent's sandbox or filesystem approval"
+            problems.append(f"can't write to the home repo from {cwd} ({err}): probably {host}. Shell writes and "
+                            "commits there will fail; editor-tool writes may still work")
+        else:
+            print("ok: this process can write to the home repo")
+        if AGENT == "claude":
+            sb = sandbox_report(repo, cwd)
+            if sb and sb[0] == "ok":
+                print(f"ok: {sb[1]}")
+            elif sb:
+                notes.append(sb[1])
     else:
         notes.append("no home repo yet: ask the agent to \"set up my home repo\" (or \"adopt my home repo\")")
     for n in notes:
@@ -1218,7 +1431,7 @@ if __name__ == "__main__":
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     ARG_COMMANDS = {"lessons": cmd_lessons, "usage": cmd_usage, "journal-expire": cmd_journal_expire,
-                    "rules": cmd_rules, "auto-memory": cmd_auto_memory, "check-commit": cmd_check_commit, "wiki-status": cmd_wiki_status}
+                    "rules": cmd_rules, "auto-memory": cmd_auto_memory, "check-commit": cmd_check_commit, "check-notes": cmd_check_notes, "wiki-status": cmd_wiki_status}
     if len(sys.argv) >= 2 and sys.argv[1] in ARG_COMMANDS:
         try:
             sys.exit(ARG_COMMANDS[sys.argv[1]](sys.argv[2:]))

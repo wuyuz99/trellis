@@ -8,6 +8,7 @@
 2. Leave the task file and the backend workspace in place. Parking isn't closing.
 3. Move the line from `tasks/active.md` to the top of `tasks/backlog.md`: `- **<task>** [parked]: <why parked>. File: tasks/<task>.md`.
 4. Journal: `## <task> HH:MM` with "parked; <reason>".
+5. Run `home_repo.py check-notes <files you wrote>` (task file, backlog, journal) and remove what it flags (`capture.md`).
 
 ## Resume ("pick X back up", "unpark X")
 

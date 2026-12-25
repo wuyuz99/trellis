@@ -34,6 +34,40 @@ check "check-commit flags emptied file"     "cd $H && git add -A && guard_blocks
 check "status lists a task file in neither list" \
   "printf '# Lost\n\n## Next\n- x\n' > $H/tasks/lost-task.md && printf '# Notes\n' > $H/tasks/README.md && out=\$($RUN status) && echo \"\$out\" | grep -qx 'task files in neither active.md nor backlog.md: lost-task.md'"
 rm -f "$H/tasks/lost-task.md" "$H/tasks/README.md"
+check "status counts open review proposals, not resolved ones" \
+  "cp $H/meta/pattern-log.md $T/pl.bak && printf -- '- Open (review): promotions: a\n- Open (review): close: b\n- Resolved (review): demotions: c -> declined\n' >> $H/meta/pattern-log.md && $RUN status | grep -qx 'open review proposals: 2 (see meta/pattern-log.md)'"
+cp "$T/pl.bak" "$H/meta/pattern-log.md" 2>/dev/null
+# check-notes FILE must exit 2 and name the finding; extra arguments are text the output must NOT contain (masking)
+notes_blocks() { local out; out=$($RUN check-notes "$1"); [ $? = 2 ] && printf '%s\n' "$out" | grep -qF -- "$2" || return 1
+  shift 2; for leak in "$@"; do printf '%s\n' "$out" | grep -qF -- "$leak" && return 1; done; return 0; }
+check "check-notes flags a staging IP in a note just written, masked" \
+  "printf -- '- staging box: 10.20.30.40\n' > $H/tasks/n1.md && notes_blocks tasks/n1.md 'IP address' 10.20.30.40"
+check "check-notes flags a sudo password" \
+  "printf -- '- sudo password is hunter22!\n' > $H/tasks/n1.md && notes_blocks tasks/n1.md '(password)' hunter22"
+check "check-notes passes build numbers, versions and loopback" \
+  "printf -- '- Windows build 10.0.26300.1234, release v2.10.0.1, token: 20261224.1, 127.0.0.1:8080, password: required\n' > $H/tasks/n1.md && $RUN check-notes tasks/n1.md | grep -qx 'check-notes: ok'"
+check "check-notes with no files scans uncommitted notes" \
+  "printf -- '- db at 192.168.1.15\n' > $H/tasks/n2.md && $RUN check-notes | grep -qF 'tasks/n2.md'"
+check "check-notes flags env-var and letters-only credentials" \
+  "printf -- '- DB_PASSWORD=s3cretPass1\n- prod secret: MySuperSecretPassphrase\n' > $H/tasks/n1.md && [ \$($RUN check-notes tasks/n1.md | grep -c 'POSSIBLE SECRET') = 2 ]"
+check "check-notes shows no part of a password" \
+  "printf -- '- sudo password is hunt3r2\n' > $H/tasks/n1.md && notes_blocks tasks/n1.md '(7 characters)' hun"
+rm -f "$H/tasks/n1.md" "$H/tasks/n2.md"
+NG="$T/nogit" && mkdir -p "$NG/tasks" && echo '# map' > "$NG/CLAUDE.md" && echo '# Active' > "$NG/tasks/active.md"
+check "check-notes without git scans every note" \
+  "printf -- '- host 10.9.8.7\n' > $NG/tasks/x.md && HOME_REPO=$NG $RUN check-notes | grep -qF 'tasks/x.md'"
+F="$T/fresh" && mkdir -p "$F/tasks" && (cd "$F" && git init -q -b main && echo '# map' > CLAUDE.md && echo '# Active' > tasks/active.md)
+check "check-notes sees staged notes before the first commit" \
+  "printf -- '- db at 10.1.2.3\n' > $F/tasks/x.md && (cd $F && git add -A) && HOME_REPO=$F $RUN check-notes | grep -qF 'tasks/x.md'"
+check "check-commit blocks a staged token, masked" \
+  "cd $H && printf -- '- api_key = a8f3k2j9d0s7x\n' > tasks/n3.md && git add tasks/n3.md && out=\$($RUN check-commit); [ \$? = 2 ] && echo \"\$out\" | grep -qF 'credential assignment' && ! echo \"\$out\" | grep -qF 'a8f3k2j9d0s7x'"
+(cd "$H" && git reset -q && rm -f tasks/n3.md)
+check "check-commit still finds secrets with color.ui=always" \
+  "cd $H && git config color.ui always && printf -- '- api_key = a8f3k2j9d0s7x\n' > tasks/n3.md && git add tasks/n3.md && $RUN check-commit | grep -qF 'credential assignment'"
+(cd "$H" && git config --unset color.ui; git reset -q && rm -f tasks/n3.md)
+check "check-commit passes staged build numbers" \
+  "cd $H && printf -- '- build 2026.12.24.1, build_token=4.2.1-rc1, OS 10.0.19045.5247\n' > tasks/n3.md && git add tasks/n3.md && $RUN check-commit | grep -qx 'check-commit: ok'"
+(cd "$H" && git reset -q && rm -f tasks/n3.md)
 check "lessons --lint runs"                 "$RUN lessons --lint"
 check "lessons --repo runs"                 "$RUN lessons --repo /work/orders-api"
 check "journal-expire runs"                 "$RUN journal-expire"

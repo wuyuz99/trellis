@@ -16,6 +16,8 @@ In real use, explicit capture was rare: most knowledge entered through closing a
 | Status that can be looked up | Nowhere. Say so and explain why. |
 | Secrets, hosts, customer data | Nowhere. Refuse and suggest the proper secret store. |
 
+After saving, run `home_repo.py check-notes <files you wrote>`. Notes picked up staging IP addresses twice and a sudo password once, and the commit check only saw them later, if at all. If it flags something, take the value out now (keep what it is for and where it lives: "staging DB address: in the team vault"), tell the user in one line, and re-run it. A finding you judge harmless (a public example address, a version string) can stay, but say so in the reply. This is the one place the reasons for the check live; other routines point here.
+
 Confirm the location with a one-line reply ("Saved to references/lessons.md under ## Build").
 
 ## Rule placement ("add this to global mem", "always do X")

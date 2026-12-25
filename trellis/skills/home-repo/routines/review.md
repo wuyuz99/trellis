@@ -4,6 +4,8 @@ Goal: bring the repo back in line with reality and keep it small. There's no sch
 
 Work through these steps and report a short summary at the end. If the user asks for just one part ("just reconcile tasks"), do only that part.
 
+**Carried-over proposals first.** `status` counts `- Open (review):` lines in `meta/pattern-log.md`: proposals an earlier review made that nobody answered. Start with them: re-check that each still applies. One that reality has settled (a task that has since been closed) becomes `- Resolved (review): … → settled: <why>`. Ask about the rest in step 11 with this review's own groups, editing their original lines; don't copy them into this review's section, or `status` counts them twice.
+
 1. **Reconcile tasks with reality.** Compare `tasks/active.md` and `tasks/backlog.md` with the backend's live list (worktree tasks / branches / open PRs).
    - Backend tasks with no task file or backlog entry: list them and ask whether to track, close or ignore each one.
    - Active tasks whose PR has merged: offer to close them (`close-task.md`, bulk mode).
@@ -24,7 +26,8 @@ Work through these steps and report a short summary at the end. If the user asks
 7. **Expire old journals.** Run `home_repo.py journal-expire` (default 6 weeks, or the retention set in the repo's `CLAUDE.md`). Files whose tasks are all closed have already been condensed into archives; delete them after confirming with the user (git history keeps them). Files that still mention an open task stay.
 8. **Budget check:** keep `CLAUDE.md` at ≤40 lines. Move detail to references, and remove lines that duplicate the global file.
 9. **Skill candidates:** scan recent journals for repeated multi-step work. List them as ideas, but don't build them unasked.
-10. **Pattern log:** add a `## <date>` section summarizing what the review found and changed. Write it now, before you report, even if decisions are still waiting on the user: list those as open, and add to the section once they're answered. A review whose findings aren't logged is lost if the user never replies.
-11. **Commit** through `commit.md`.
+10. **Pattern log:** add a `## <date>` section summarizing what the review found and changed. Write it now, before you report, even if decisions are still waiting on the user: write each proposal as its own line, `- Open (review): <group>: <proposal>` (groups such as close candidates, pending sessions, promotions, demotions, auto-memory moves, journal expiry). A review whose findings aren't logged is lost if the user never replies.
+11. **Settle the proposals, one group at a time.** In past use a review ended with four groups of proposals in one message, and none was ever answered. So the report lists every group in a line or two, then asks about the **first group only**, with a default ("close all three? (yes / pick / no)"). Wait for the answer, apply it, then ask about the next group. For each answered proposal, change its line in the pattern log to `- Resolved (review): <group>: <proposal> → <answer>` (declined counts as answered: `→ declined`). If the user moves on, says "later", or the session ends, leave the rest as `Open (review):`; `status` reports them, so the next start-day or review asks again. Never apply a proposal that wasn't answered.
+12. **Commit** through `commit.md`.
 
 Improving the system itself over time is a separate job: `system-report.md` produces a de-identified usage report, and comparing reports shows what's working.
