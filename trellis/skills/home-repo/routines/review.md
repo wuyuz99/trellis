@@ -4,7 +4,7 @@ Goal: bring the repo back in line with reality and keep it small. There's no sch
 
 Work through these steps and report a short summary at the end. If the user asks for just one part ("just reconcile tasks"), do only that part.
 
-**Carried-over proposals first.** `status` counts `- Open (review):` lines in `meta/pattern-log.md`: proposals an earlier review made that nobody answered. Start with them: re-check that each still applies (drop the ones reality has settled, such as a task that has since been closed), then ask about them in step 11 with this review's own groups.
+**Carried-over proposals first.** `status` counts `- Open (review):` lines in `meta/pattern-log.md`: proposals an earlier review made that nobody answered. Start with them: re-check that each still applies. One that reality has settled (a task that has since been closed) becomes `- Resolved (review): … → settled: <why>`. Ask about the rest in step 11 with this review's own groups, editing their original lines; don't copy them into this review's section, or `status` counts them twice.
 
 1. **Reconcile tasks with reality.** Compare `tasks/active.md` and `tasks/backlog.md` with the backend's live list (worktree tasks / branches / open PRs).
    - Backend tasks with no task file or backlog entry: list them and ask whether to track, close or ignore each one.

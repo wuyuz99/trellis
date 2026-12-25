@@ -48,10 +48,23 @@ check "check-notes passes build numbers, versions and loopback" \
   "printf -- '- Windows build 10.0.26300.1234, release v2.10.0.1, token: 20261224.1, 127.0.0.1:8080, password: required\n' > $H/tasks/n1.md && $RUN check-notes tasks/n1.md | grep -qx 'check-notes: ok'"
 check "check-notes with no files scans uncommitted notes" \
   "printf -- '- db at 192.168.1.15\n' > $H/tasks/n2.md && $RUN check-notes | grep -qF 'tasks/n2.md'"
+check "check-notes flags env-var and letters-only credentials" \
+  "printf -- '- DB_PASSWORD=s3cretPass1\n- prod secret: MySuperSecretPassphrase\n' > $H/tasks/n1.md && [ \$($RUN check-notes tasks/n1.md | grep -c 'POSSIBLE SECRET') = 2 ]"
+check "check-notes shows no part of a password" \
+  "printf -- '- sudo password is hunt3r2\n' > $H/tasks/n1.md && notes_blocks tasks/n1.md '(7 characters)' hun"
 rm -f "$H/tasks/n1.md" "$H/tasks/n2.md"
+NG="$T/nogit" && mkdir -p "$NG/tasks" && echo '# map' > "$NG/CLAUDE.md" && echo '# Active' > "$NG/tasks/active.md"
+check "check-notes without git scans every note" \
+  "printf -- '- host 10.9.8.7\n' > $NG/tasks/x.md && HOME_REPO=$NG $RUN check-notes | grep -qF 'tasks/x.md'"
+F="$T/fresh" && mkdir -p "$F/tasks" && (cd "$F" && git init -q -b main && echo '# map' > CLAUDE.md && echo '# Active' > tasks/active.md)
+check "check-notes sees staged notes before the first commit" \
+  "printf -- '- db at 10.1.2.3\n' > $F/tasks/x.md && (cd $F && git add -A) && HOME_REPO=$F $RUN check-notes | grep -qF 'tasks/x.md'"
 check "check-commit blocks a staged token, masked" \
   "cd $H && printf -- '- api_key = a8f3k2j9d0s7x\n' > tasks/n3.md && git add tasks/n3.md && out=\$($RUN check-commit); [ \$? = 2 ] && echo \"\$out\" | grep -qF 'credential assignment' && ! echo \"\$out\" | grep -qF 'a8f3k2j9d0s7x'"
 (cd "$H" && git reset -q && rm -f tasks/n3.md)
+check "check-commit still finds secrets with color.ui=always" \
+  "cd $H && git config color.ui always && printf -- '- api_key = a8f3k2j9d0s7x\n' > tasks/n3.md && git add tasks/n3.md && $RUN check-commit | grep -qF 'credential assignment'"
+(cd "$H" && git config --unset color.ui; git reset -q && rm -f tasks/n3.md)
 check "check-commit passes staged build numbers" \
   "cd $H && printf -- '- build 2026.12.24.1, build_token=4.2.1-rc1, OS 10.0.19045.5247\n' > tasks/n3.md && git add tasks/n3.md && $RUN check-commit | grep -qx 'check-commit: ok'"
 (cd "$H" && git reset -q && rm -f tasks/n3.md)

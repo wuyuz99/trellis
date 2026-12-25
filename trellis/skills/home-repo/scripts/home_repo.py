@@ -58,10 +58,11 @@ SECRET_PATTERNS = [
 ]
 # "password: X", "sudo password is X". The value group is checked by _real_value, so prose ("password: required")
 # and placeholders ("password=$PW", "password: <ask>") pass.
-PASSWORD_RX = re.compile(r"(?i)\b(?:password|passwd|passphrase|pwd)\s*(?:is\s+|[:=]\s*)['\"`]?([^\s'\"`<>]{6,})")
-# token/key assignments: the value must look random (a letter and a digit, not a dotted number), so build numbers,
-# versions and dates ("token: 20261224.1", "build_token=4.2.1") pass. In use, the commit check flagged build numbers.
-TOKEN_RX = re.compile(r"(?i)\b(?:secret|api[_-]?key|access[_-]?key|token)\s*[:=]\s*['\"`]?([^\s'\"`<>]{8,})")
+PASSWORD_RX = re.compile(r"(?i)(?<![a-z])(?:password|passwd|passphrase|pwd)\s*(?:is\s+|[:=]\s*)['\"`]?([^\s'\"`<>]{6,})")
+# token/key assignments, env-var style included (DB_PASSWORD=, GITHUB_TOKEN=). Values that are numbers, versions or
+# dates ("token: 20261224.1", "build_token=4.2.1-rc1") pass: in use, the commit check flagged build numbers. So do
+# short lowercase words ("token: refreshed"); a letters-only value counts when it's mixed case or 16+ characters.
+TOKEN_RX = re.compile(r"(?i)(?<![a-z])(?:secret|api[_-]?key|access[_-]?key|token)\s*[:=]\s*['\"`]?([^\s'\"`<>]{8,})")
 # IPv4 not inside a longer dotted number (1.2.3.4.5 is a build), not after version/build words, not loopback or
 # unspecified. Private ranges count: staging addresses reached the notes twice.
 IPV4_RX = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w.]*\d|\.\w)")
@@ -82,8 +83,10 @@ def find_secrets(line: str) -> list[tuple[str, str]]:
         if _real_value(m.group(1)):
             out.append(("password", m.group(1)))
     for m in TOKEN_RX.finditer(line):
-        v = m.group(1)
-        if _real_value(v) and re.search(r"[A-Za-z]", v) and re.search(r"\d", v) and not re.fullmatch(r"[vV]?[\d.\-+]+[a-z]?", v):
+        v = m.group(1).rstrip(".,;:)]}")
+        version = re.fullmatch(r"[vV]?\d+(?:[.\-/]\d+)*(?:[-+][\w.]+)?", v)
+        looks_real = re.search(r"\d", v) or (v.lower() != v and v.upper() != v) or len(v) >= 16
+        if _real_value(v) and not version and looks_real:
             out.append(("credential assignment", v))
     for m in IPV4_RX.finditer(line):
         try:
@@ -96,8 +99,10 @@ def find_secrets(line: str) -> list[tuple[str, str]]:
     return out
 
 
-def mask(text: str) -> str:
+def mask(text: str, label: str = "") -> str:
     """Show enough to find the value, not enough to leak it."""
+    if label in ("password", "credential assignment"):  # no prefix: 3 characters can be half a short password
+        return f"… ({len(text)} characters)"
     return text[:3] + "…" if len(text) > 6 else "…"
 
 
@@ -308,7 +313,7 @@ def added_lines(diff: str):
 
 def secret_findings(lines) -> list[str]:
     """POSSIBLE SECRET lines (masked) for (file, line) pairs."""
-    return [f"POSSIBLE SECRET ({label}) in {name}: {mask(hit)}"
+    return [f"POSSIBLE SECRET ({label}) in {name}: {mask(hit, label)}"
             for name, line in lines for label, hit in find_secrets(line)]
 
 
@@ -333,11 +338,15 @@ def cmd_check_notes(args: list[str]) -> int:
             rel = f.relative_to(repo.resolve()).as_posix() if _inside(f, repo) else str(f)
             findings += secret_findings(file_lines(f, rel))
     elif is_git_repo(repo):
-        if git(repo, "rev-parse", "--verify", "HEAD").strip():
-            findings += secret_findings(added_lines(git(repo, "diff", "HEAD", "-U0", "--no-color")))
+        # no commit yet: staged notes are in neither `diff HEAD` nor the untracked list
+        base = ["HEAD"] if git(repo, "rev-parse", "--verify", "HEAD").strip() else ["--cached"]
+        findings += secret_findings(added_lines(git(repo, "diff", *base, "-U0", "--no-color")))
         for rel in git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0"):
             if rel and rel.endswith(".md"):
                 findings += secret_findings(file_lines(repo / rel, rel))
+    else:  # no git to say what changed: check every note
+        for f in sorted(repo.rglob("*.md")):
+            findings += secret_findings(file_lines(f, f.relative_to(repo).as_posix()))
     if findings:
         print("check-notes found likely secrets or addresses; remove them from the notes now (keep a pointer such as "
               "\"in the password manager\" instead), then re-run:")
@@ -366,7 +375,7 @@ def cmd_check_commit(args: list[str]) -> int:
     # -z: paths come unquoted (non-ASCII names stay usable). -M30%: a moved file that lost most of its
     # lines still shows as a rename (at git's default 50% it would show as a plain deletion).
     # Entries are status\0path\0, or status\0old\0new\0 for renames/copies.
-    tokens = git(repo, "diff", "--cached", "--name-status", "-z", "-M30%").split("\0")
+    tokens = git(repo, "diff", "--cached", "--no-color", "--name-status", "-z", "-M30%").split("\0")
     i = 0
     while i < len(tokens) and tokens[i]:
         status = tokens[i]
@@ -389,7 +398,7 @@ def cmd_check_commit(args: list[str]) -> int:
             elif before >= 10 and after < before / 2:
                 findings.append(f"SHRANK: {label} ({before} -> {after} lines)")
 
-    findings += secret_findings(added_lines(git(repo, "diff", "--cached", "-U0")))
+    findings += secret_findings(added_lines(git(repo, "diff", "--cached", "-U0", "--no-color")))
 
     if findings:
         print("check-commit found problems; do not commit until the user confirms:")

@@ -21,14 +21,14 @@ The same steps apply to one task, a list ("close X, Y, Z"), or every merged task
    - If a lesson reaches `seen: 3`, or this task showed one was costly, mention it as a promotion candidate in the report (don't promote without the user's OK).
    - Follow-ups → `tasks/backlog.md`, not a new task, unless the user wants to start one now.
    - **Standing rules the user stated** while working on this task ("no commit without my approval", "never post PR comments automatically"): run `home_repo.py rules 3` and pick out the ones from this task's sessions. Propose where each belongs (`capture.md` placement table) and save the ones the user confirms. Users don't ask for these to be saved; past use showed them being lost.
-   - **Secrets check:** run `home_repo.py check-notes <files you wrote>` and remove what it flags (`capture.md`).
 4. **Update lists:** remove the task from `tasks/active.md`, and delete `tasks/<task>.md` now that the archive holds it.
 5. **Clean up the backend** per `references/backends.md`. Some tools won't remove a task while it still has worktrees, so stop and clean those first. Run teardown commands from outside the home repo and never redirect their output into it (a teardown log once landed in the repo root).
    - **If this session runs inside the workspace being removed**, it can't remove it (past use: a close from inside its own workspace failed, and a later review found 7 workspaces never torn down). Finish the other steps, then give the user the exact teardown command to run from another terminal or a session in the home repo, and report this step as "needs attention", not done.
 6. **Verify.** Run `home_repo.py status`, and confirm the backend no longer lists the task **and** that its workspace directories are gone from disk. In past use, teardown ran but left workspaces behind in 2 of 5 closes, and the close still reported success. If anything remains, mark the step "needs attention" in the report; don't call the close done.
 7. **Journal:** `## <task> HH:MM` with "closed; PR <ref>; <one-line outcome>".
 8. **Pattern log:** if any step caused friction, add `- Friction: <one-liner>`.
-9. **Commit** through `commit.md` (one commit for a bulk close).
+9. **Secrets check:** run `home_repo.py check-notes <files you wrote>` (archive, lessons, backlog, journal) and remove what it flags (`capture.md`).
+10. **Commit** through `commit.md` (one commit for a bulk close).
 
 ## Report
 
