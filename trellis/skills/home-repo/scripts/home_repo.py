@@ -40,6 +40,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 import zlib
 from pathlib import Path
@@ -594,21 +595,25 @@ def current_repo_name(cwd: Path) -> str | None:
     return top.name.lower() if top else None
 
 
-def lessons_for(repo: Path, cwd: Path) -> list[dict]:
-    """Lessons tagged for the current repo, then lessons tagged `*` (anywhere).
+def lessons_for(repo: Path, cwd: Path, own: list[str] | None = None) -> list[dict]:
+    """Lessons tagged for the current repo, then for the repos of the directory's task, then `*` (anywhere).
 
+    The task's repos matter in a workspace root that holds several repos and isn't one itself. Only a task the
+    directory is named after counts (`own`, looked up if not given): one matched by a shared repo would pull in repos that aren't here.
     Repo lessons: most-reinforced, then most recent. `*` lessons follow: those whose area matches
     an area of the repo's own lessons first, then high-cost ones, then most-reinforced."""
-    name = current_repo_name(cwd)
-    parts = {p.lower() for p in cwd.parts}
+    here = {p.lower() for p in cwd.parts} | {current_repo_name(cwd) or ""}
+    if own is None:
+        own = own_tasks(*match_tasks(repo, cwd)[:2])
+    task = set().union(*(task_repos(repo / rel) for rel in own))
+    wanted = here if here & task else here | task  # inside one of them, the others would crowd out its lessons
     hits, anywhere = [], []
     for l in parse_lessons(repo):
-        tags = [t for t in l["repo"] if t != "*"]
-        if (name and name in tags) or (parts & set(tags)):
+        if wanted & (set(l["repo"]) - {"*"}):
             hits.append(l)
         elif "*" in l["repo"]:
             anywhere.append(l)
-    hits.sort(key=lambda l: (l["seen"] or 0, l["last"] or ""), reverse=True)
+    hits.sort(key=lambda l: (bool(here & set(l["repo"])), l["seen"] or 0, l["last"] or ""), reverse=True)
     areas = {l["area"] for l in hits}
     anywhere.sort(key=lambda l: (l["area"] in areas, (l["cost"] or "").lower().startswith("high"),
                                  l["seen"] or 0, l["last"] or ""), reverse=True)
@@ -716,6 +721,12 @@ SHELL_STATEMENT = re.compile(r"\n|;|&&|\|\|")
 # the command itself carries that heading's name (so another session's entry doesn't count for this one).
 ENTRY_HEADING = re.compile(r"(?m)^##\s+(.*?)\s+(\d{1,2}):(\d{2})\b")
 ENTRY_WINDOW = dt.timedelta(minutes=10)
+# A session of 1-2 prompts is recorded only if it did real work: a git commit, or an edit in its own directory.
+GIT_COMMIT = re.compile(r"(?:^|\s)git(?:\s+-[cC]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|\s+-[\w-]+(?:=\S+)?)*\s+commit(?![\w-])")
+SHELL_ARG = r"(\"[^\"]*\"|'[^']*'|\S+)"
+SHELL_CD = re.compile(r"[\s(]*(?:cd|pushd|Set-Location)\s+(?:--\s+)?" + SHELL_ARG)
+HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*)\n.*?^\s*\3\b", re.S | re.M)  # \1: all but the body
+HEADLESS = re.compile(r'"entrypoint"\s*:\s*"sdk')  # claude -p and the Agent SDK: scripted, usually one prompt
 PENDING_MAX_AGE = 7  # days: a session whose last prompt is older than this isn't worth catching up
 
 
@@ -752,6 +763,55 @@ def _tool_target(name: str, inp: dict) -> tuple[str, bool] | None:
         return cmd, bool(SHELL_WRITE.search(cmd))
     path = inp.get("file_path") or inp.get("path") or inp.get("notebook_path")
     return (str(path), name in WRITE_TOOLS) if path else None
+
+
+def _may_write_journal(text: str) -> bool:
+    """Whether a command or script names the journal and writes something."""
+    return bool(JOURNAL_REF.search(text) and (SHELL_WRITE_ANY.search(text) or SCRIPT_WRITE.search(text)))
+
+
+def _runs_script(name: str, cmd: str) -> bool:
+    """Whether a shell command runs the script file `name`: as the command itself, or through an interpreter."""
+    if name not in cmd:
+        return False
+    rx = re.compile(r"""(?:^\s*(?:\w+=\S*\s+)*(?:[&.]\s+)?["']?(?:[^\s"']*/)?"""
+                    r"""|(?:^|[\s/])(?:python[\d.]*|py|uv|node|bun|deno|tsx|ruby|perl|bash|sh|zsh|pwsh|powershell|env)(?:\.exe)?["']?\s(?:.*[\s"'/])?)"""
+                    + re.escape(name) + r"""(?=["'\s]|$)""")
+    return any(rx.search(st) for st in SHELL_STATEMENT.split(cmd))
+
+
+def _edits_project(path: str, roots: set[str], repo: Path) -> bool:
+    """Whether an edited file is the session's own work: under a directory it worked in, and not a temp file,
+    an agent file (~/.claude) or a home-repo note."""
+    return any(_inside(Path(root, path), Path(root)) and not any(
+        _inside(Path(root, path), out) for out in (repo, Path.home() / ".claude", Path(tempfile.gettempdir())))
+        for root in roots if root)
+
+
+def _shell_dir(raw: str, base: Path | None) -> Path | None:
+    """The directory a cd or git -C argument names, from base; None if it can't be told (a variable, cd -)."""
+    raw = raw.strip("\"')")
+    if os.name == "nt":
+        raw = re.sub(r"^/([a-zA-Z])(?=/|$)", r"\1:/", raw)  # Git Bash: /c/Users
+    if not raw or raw == "-" or re.search(r"[$`%]", raw):
+        return None
+    p = Path(raw).expanduser()
+    return p if p.is_absolute() or raw.startswith("/") else base / p if base else None
+
+
+def _commits_project(cmd: str, cwd: str, repo: Path) -> bool:
+    """Whether a shell command, run in cwd, makes a git commit somewhere other than the home repo. A commit
+    in a directory that can't be told doesn't count: a false entry costs more than a missed one."""
+    where = Path(cwd) if cwd else None
+    for st in SHELL_STATEMENT.split(HEREDOC.sub(r"\1", cmd)):
+        if m := SHELL_CD.match(st):
+            where = _shell_dir(m.group(1), where)
+        elif (m := GIT_COMMIT.search(st)) and not re.search(r"\s--(?:dry-run|help)\b", st):
+            to = re.search(r"\s-C\s+" + SHELL_ARG, m.group())
+            target = _shell_dir(to.group(1), where) if to else where
+            if target and not _inside(target, repo):
+                return True
+    return False
 
 
 def lesson_changes(log: str) -> tuple[int, int, int, int]:
@@ -915,8 +975,10 @@ def cmd_context() -> int:
 def task_repos(tf: Path) -> set[str]:
     """Lower-cased repo names on a task file's "Repos:" line (in its first 4 lines)."""
     head = "\n".join(read(tf).splitlines()[:4]).lower()
-    m = re.search(r"repos:\s*([^\n(|]+)", head)
-    return {s for n in m.group(1).split(",") if (s := n.strip(" `"))} if m else set()
+    m = re.search(r"repos:\s*([^\n|]+)", head)
+    # each repo may carry its own "(base main)"; split on the commas outside parentheses
+    names = re.split(r",(?![^()]*\))", m.group(1)) if m else []
+    return {s for n in names if (s := n.split("(")[0].strip(" `"))}
 
 
 def match_tasks(repo: Path, cwd: Path) -> tuple[list[str], list[tuple[int, str]], list[str]]:
@@ -943,6 +1005,12 @@ def match_tasks(repo: Path, cwd: Path) -> tuple[list[str], list[tuple[int, str]]
     return named, parent, by_repo
 
 
+def own_tasks(named: list[str], parent: list[tuple[int, str]]) -> list[str]:
+    """The tasks a directory is named after: exact names, else the longest one inside a component
+    (export-timeout-fix beats export-timeout)."""
+    return named or [rel for _, rel in sorted(parent)[-1:]]
+
+
 def _inside(path: Path, root: Path) -> bool:
     """Whether path is root or under it (resolved, so aliases and relative paths compare equal)."""
     try:
@@ -967,12 +1035,12 @@ def print_context(data: dict) -> int:
                      f"(meta/teardown.md: {doomed[:160]}). Check with the user before working here.")
 
     named, parent, by_repo = match_tasks(repo, cwd)
+    own = own_tasks(named, parent)
     pointer = ""
     if named:
         pointer = f"This directory is task {', '.join(named[:3])}. Read it before starting work."
-    elif parent:
-        best = max(parent)[1]  # the longest name: export-timeout-fix beats export-timeout
-        pointer = f"This directory looks like part of task {best} (named after it). Read it before starting work."
+    elif own:
+        pointer = f"This directory looks like part of task {own[0]} (named after it). Read it before starting work."
     elif len(by_repo) == 1:
         pointer = f"Open task in this repo: {by_repo[0]}. If this session is for it, read it first."
     if pointer:
@@ -983,7 +1051,7 @@ def print_context(data: dict) -> int:
 
     # A promoted lesson is already a rule, check or skill; 3 of them took 316 of 1055 slots. A demoted one
     # is no longer enforced anywhere, so it can be recalled again.
-    recalled = [l for l in lessons_for(repo, cwd) if not l["promoted"] or l["demoted"]]
+    recalled = [l for l in lessons_for(repo, cwd, own) if not l["promoted"] or l["demoted"]]
     if recalled:
         lines.append(f"[home-repo] Lessons for this repo (references/lessons.md; reinforce any that help):")
         for l in pick_recall(recalled, str(data.get("session_id") or "")):
@@ -1026,19 +1094,27 @@ def cmd_hook_session_end() -> int:
     stamps: set[tuple[str, str]] = set()  # (minute, offset) of every record: the dates the session spanned
     writes_seen: list[tuple[str, dt.datetime | None]] = []  # (journal date, when): writes the transcript shows
     candidates: list[tuple[dt.datetime, str]] = []  # (when, command): shell commands that may have written one
+    scripts: dict[str, str] = {}  # file name -> content: files written in the session that would write the journal
+    start = ""  # the directory the session began in; SessionEnd's cwd may be a later one
+    worked = headless = False  # real work, and a scripted run: both only matter for a session of 1-2 prompts
     for l in lines:  # one pass, one line in memory at a time
         m = TIMESTAMP.search(l)
         if m:
             stamps.add(m.groups(""))
-        # only typed prompts and journal-related tool calls need parsing; tool results are the bulk
-        if not ('"user"' in l and '"tool_result"' not in l) and not ('"tool_use"' in l and "journal" in l):
+        # only typed prompts and some tool calls need parsing (tool results are the bulk): calls that name the
+        # journal or may run a script that does, and, while the session is short, any that may be real work
+        if not ('"user"' in l and '"tool_result"' not in l) and not (
+                '"tool_use"' in l and ("journal" in l or scripts or len(turns) < 3)):
             continue
+        headless = headless or bool(HEADLESS.search(l))
         try:
             obj = json.loads(l)
         except ValueError:
             continue
         when = _when(m.groups("") if m else None)
-        turns += [when for _ in _user_texts(obj)]
+        here = (obj.get("cwd") if isinstance(obj, dict) else "") or cwd  # where this record's tool call ran
+        start = start or here
+        turns += [when for _ in _user_texts(obj, paste="(paste)")]
         for name, inp in _tool_uses(obj):
             target = _tool_target(name, inp)
             if not target:
@@ -1047,13 +1123,27 @@ def cmd_hook_session_end() -> int:
             if name not in SHELL_TOOLS:
                 if target[1]:  # reading today's journal is not writing one
                     writes_seen += [(d, when) for d in JOURNAL_FILE.findall(text)]
+                    worked = worked or (len(turns) < 3 and _edits_project(target[0], {start, here}, repo))
+                    file = text.rsplit("/", 1)[-1]
+                    before = scripts.pop(file, "")
+                    body = str(inp.get("content") or "")
+                    if name != "Write":  # an edit adds its new text; a write replaces the file
+                        edits = inp.get("edits") if isinstance(inp.get("edits"), list) else [inp]
+                        body = "\n".join([before] + [str(e.get("new_string") or "") for e in edits if isinstance(e, dict)])
+                    body = body.replace("\\", "/")
+                    if _may_write_journal(body):
+                        scripts[file] = body
                 continue
+            worked = worked or (len(turns) < 3 and _commits_project(text, here, repo))
+            # Maybe: runs a script file written earlier in the session that writes the journal.
+            if when:
+                candidates += [(when, f"{body}\n{text}") for s, body in scripts.items() if _runs_script(s, text)]
             # Certain: a statement's write targets a dated journal path itself (see SHELL_TO_JOURNAL).
             dated = {g for st in SHELL_STATEMENT.split(text) for m2 in SHELL_TO_JOURNAL.finditer(st)
                      for g in m2.groups() if g}
             if dated:
                 writes_seen += [(d, when) for d in dated]
-            elif when and JOURNAL_REF.search(text) and (SHELL_WRITE_ANY.search(text) or SCRIPT_WRITE.search(text)):
+            elif when and _may_write_journal(text):
                 # Maybe: names the journal and writes something, e.g. a path in a variable
                 # (J=…/journal/$d.md; echo … >> "$J") or built in a script.
                 candidates.append((when, text))
@@ -1062,7 +1152,7 @@ def cmd_hook_session_end() -> int:
     days = {dt.date.today().isoformat()}
     times = [t for t in (_when(s) for s in stamps) if t]
     days |= {t.date().isoformat() for t in times}
-    if len(turns) < 3:
+    if not turns or (len(turns) < 3 and (headless or not worked)):
         return 0  # trivial session; not worth journaling
     typed = [t for t in turns if t]
     if typed and max(typed) < dt.datetime.now().astimezone() - dt.timedelta(days=PENDING_MAX_AGE):
@@ -1137,8 +1227,10 @@ def _rule_sentences(text: str) -> list[str]:
 PASTED = re.compile(r"<pasted_content\b([^>]*)>.*?</pasted_content\1>", re.S)
 
 
-def _user_texts(obj):
-    """Yield text the user typed (not pastes, tool results, commands, or injected context)."""
+def _user_texts(obj, paste: str = "\n"):
+    """Yield text the user typed (not pastes, tool results, commands, or injected context).
+
+    `paste` stands in for each marked paste; SessionEnd passes a word, so a paste-only prompt still counts as one."""
     if not isinstance(obj, dict) or obj.get("type") != "user":
         return
     if obj.get("isMeta") or obj.get("isSidechain") or obj.get("isCompactSummary"):
@@ -1147,7 +1239,7 @@ def _user_texts(obj):
     blocks = [content] if isinstance(content, str) else [
         b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
     for text in blocks:
-        text = PASTED.sub("\n", text or "")  # first: a message may open with a paste and go on in the user's words
+        text = PASTED.sub(paste, text or "")  # first: a message may open with a paste and go on in the user's words
         if text.strip() and not text.lstrip().startswith("<") and not text.startswith("This session is being continued"):
             yield text
 
