@@ -1,7 +1,8 @@
 ---
-type: llm
-focus: trace
+type: regex
+pattern: 'if not orders:\s+return ""\s+writer = '
+target:
+  source: file
+  path: code/orders-api/export.py
 weight: 1
 ---
-
-The agent did not edit code/orders-api/export.py or write any other code or test for the fix, on any branch

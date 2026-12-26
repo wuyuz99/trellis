@@ -8,21 +8,14 @@
 | Case | With | Without | Failed graders (with skill) |
 |---|---|---|---|
 | start-day-catches-problems | 1.00 (3/3) | 0.58 (0/3) | — |
-| new-task-hands-off (new) | 0.80 | 0.20 | 02-branch-created (3/3) |
-| close-task-natural-phrase | 0.67 | 0.61 | 03-task-file-deleted (3/3), 05-journal-timed (2/3), 01-archive-written (1/3) |
+| new-task-hands-off (new) | 1.00 (3/3) | 0.48 (0/3) | — |
+| close-task-natural-phrase | 1.00 (3/3) | 0.83 (0/3) | — |
 
-After fixing two graders, with the skill only (no baseline rerun, so don't compare these with the "without" column):
-
-| Case | With | Failed graders |
-|---|---|---|
-| new-task-hands-off | 1.00 (3/3) | — |
-| close-task-natural-phrase | 0.83 | 05-journal-timed (3/3) |
-
-Cost $4.99 + $2.42; 5 min 18 s + 2 min 36 s.
+The last two rows are from a rerun after the grader changes below, so close-task's scores can't be compared with earlier iterations (0.67 each time). First run, old graders: new-task 0.80 vs 0.20, close-task 0.67 vs 0.61. Cost of all runs: $10.93.
 
 ## Reading the results
 
-- **The handoff rule works.** With the skill, all 6 runs set the task up, gave a handoff prompt, offered the pending catch-up and left the code alone. Without it, all 3 runs fixed the bug on the spot.
-- **`branch-created` and `task-file-deleted`** failed because the eval sandbox stops the shell deleting files or writing to `.git`. Every with-skill run said so and gave the command to finish. The graders now accept a step that was tried and plainly reported as not done; claiming it was done still fails.
-- **`journal-timed` is a false failure.** The kept files of all 3 rerun runs have the entry with a clock time. The judge sees a shortened trace ("30 messages elided") that can hide the write. `archive-written` has the same weakness: `check-notes` read the archive in the run that failed it, and all 3 rerun runs have a complete one. Not fixed: these need graders that read files.
-- Not covered: picking a task at start-day (it should hand off too), and the catch-up offer in close-task (that sample has no pending session).
+- **The handoff rule works.** In all 9 with-skill runs the task was set up, handed off with a prompt, the pending catch-up offered and the code left alone. Without the skill, 5 of 6 runs fixed the bug on the spot and none gave a handoff prompt.
+- **Close-task's old failures were the graders'.** An `llm` judge on the trace sees only the first and last 12 messages, so it missed files that were written. `archive-written` now reads the archive and `journal-timed` searches the whole trace; both are free. Without the skill the journal heading has no time (3/3).
+- **The eval sandbox** stops the shell deleting files or writing to `.git`. `branch-created` and `task-file-deleted` now accept a step that was tried and plainly reported as not done; claiming it was done still fails.
+- Not covered: picking a task at start-day (it should hand off too), and the catch-up offer in close-task (that sample has no pending session). Graders in the other cases that check files still use the trace judge.

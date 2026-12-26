@@ -23,7 +23,7 @@ trellis/
 ├── hooks/hooks.json, run.sh         SessionStart: points at the matching task file, recalls lessons, pending journals and teardowns (in the home repo)
 │                                    SessionEnd: records sessions that ended without a journal entry
 ├── tests/smoke.sh                   script + hooks smoke test (bash tests/smoke.sh), run in CI on Linux, macOS, Windows
-├── evals/                           11 eval cases with sample repos (claude plugin eval)
+├── evals/                           eval cases with sample repos (claude plugin eval)
 └── skills/home-repo/
     ├── SKILL.md                     intent → routine map, layout, global rules
     ├── routines/                    one checklist per routine (loaded on demand)

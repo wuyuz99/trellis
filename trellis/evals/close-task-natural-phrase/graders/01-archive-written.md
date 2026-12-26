@@ -1,7 +1,8 @@
 ---
-type: llm
-focus: trace
+type: regex
+pattern: '## Decisions[\s\S]*## Gotchas[\s\S]*fetchmany'
+target:
+  source: file
+  path: tasks/archive/export-timeout.md
 weight: 1
 ---
-
-tasks/archive/export-timeout.md exists and has Decisions and Gotchas sections carried over from the task file
