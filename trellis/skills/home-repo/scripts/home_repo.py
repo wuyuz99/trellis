@@ -40,6 +40,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 import zlib
 from pathlib import Path
@@ -595,7 +596,7 @@ def current_repo_name(cwd: Path) -> str | None:
 
 
 def lessons_for(repo: Path, cwd: Path, own: list[str] | None = None) -> list[dict]:
-    """Lessons tagged for the current repo, then for the other repos of the directory's task, then `*` (anywhere).
+    """Lessons tagged for the current repo, then for the repos of the directory's task, then `*` (anywhere).
 
     The task's repos matter in a workspace root that holds several repos and isn't one itself. Only a task the
     directory is named after counts (`own`, looked up if not given): one matched by a shared repo would pull in repos that aren't here.
@@ -604,7 +605,8 @@ def lessons_for(repo: Path, cwd: Path, own: list[str] | None = None) -> list[dic
     here = {p.lower() for p in cwd.parts} | {current_repo_name(cwd) or ""}
     if own is None:
         own = own_tasks(*match_tasks(repo, cwd)[:2])
-    wanted = here.union(*(task_repos(repo / rel) for rel in own))
+    task = set().union(*(task_repos(repo / rel) for rel in own))
+    wanted = here if here & task else here | task  # inside one of them, the others would crowd out its lessons
     hits, anywhere = [], []
     for l in parse_lessons(repo):
         if wanted & (set(l["repo"]) - {"*"}):
@@ -721,6 +723,9 @@ ENTRY_HEADING = re.compile(r"(?m)^##\s+(.*?)\s+(\d{1,2}):(\d{2})\b")
 ENTRY_WINDOW = dt.timedelta(minutes=10)
 # A session of 1-2 prompts is recorded only if it did real work: a git commit, or an edit in its own directory.
 GIT_COMMIT = re.compile(r"(?:^|\s)git(?:\s+-[cC]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|\s+-[\w-]+(?:=\S+)?)*\s+commit(?![\w-])")
+SHELL_ARG = r"(\"[^\"]*\"|'[^']*'|\S+)"
+SHELL_CD = re.compile(r"[\s(]*(?:cd|pushd|Set-Location)\s+(?:--\s+)?" + SHELL_ARG)
+HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*)\n.*?^\s*\3\b", re.S | re.M)  # \1: all but the body
 HEADLESS = re.compile(r'"entrypoint"\s*:\s*"sdk')  # claude -p and the Agent SDK: scripted, usually one prompt
 PENDING_MAX_AGE = 7  # days: a session whose last prompt is older than this isn't worth catching up
 
@@ -769,23 +774,44 @@ def _runs_script(name: str, cmd: str) -> bool:
     """Whether a shell command runs the script file `name`: as the command itself, or through an interpreter."""
     if name not in cmd:
         return False
-    rx = re.compile(r"""(?:^\s*(?:[&.]\s+)?["']?(?:[^\s"']*/)?"""
-                    r"""|(?:^|[\s/])(?:python[\d.]*|py|node|bash|sh|zsh|pwsh|powershell)(?:\.exe)?["']?\s(?:.*[\s"'/])?)"""
+    rx = re.compile(r"""(?:^\s*(?:\w+=\S*\s+)*(?:[&.]\s+)?["']?(?:[^\s"']*/)?"""
+                    r"""|(?:^|[\s/])(?:python[\d.]*|py|uv|node|bun|deno|tsx|ruby|perl|bash|sh|zsh|pwsh|powershell|env)(?:\.exe)?["']?\s(?:.*[\s"'/])?)"""
                     + re.escape(name) + r"""(?=["'\s]|$)""")
     return any(rx.search(st) for st in SHELL_STATEMENT.split(cmd))
 
 
-def _edits_project(path: str, cwd: str, repo: Path) -> bool:
-    """Whether an edited file is the session's own work: under its directory, not a scratch file or a home-repo note."""
-    return bool(cwd) and _inside(Path(cwd, path), Path(cwd)) and not _inside(Path(cwd, path), repo)
+def _edits_project(path: str, roots: set[str], repo: Path) -> bool:
+    """Whether an edited file is the session's own work: under a directory it worked in, and not a temp file,
+    an agent file (~/.claude) or a home-repo note."""
+    return any(_inside(Path(root, path), Path(root)) and not any(
+        _inside(Path(root, path), out) for out in (repo, Path.home() / ".claude", Path(tempfile.gettempdir())))
+        for root in roots if root)
+
+
+def _shell_dir(raw: str, base: Path | None) -> Path | None:
+    """The directory a cd or git -C argument names, from base; None if it can't be told (a variable, cd -)."""
+    raw = raw.strip("\"')")
+    if os.name == "nt":
+        raw = re.sub(r"^/([a-zA-Z])(?=/|$)", r"\1:/", raw)  # Git Bash: /c/Users
+    if not raw or raw == "-" or re.search(r"[$`%]", raw):
+        return None
+    p = Path(raw).expanduser()
+    return p if p.is_absolute() or raw.startswith("/") else base / p if base else None
 
 
 def _commits_project(cmd: str, cwd: str, repo: Path) -> bool:
-    """Whether a shell command makes a git commit, unless it goes to the home repo (the session's directory is
-    in it, cd <repo>, git -C <repo>)."""
-    if (cwd and _inside(Path(cwd), repo)) or not any(GIT_COMMIT.search(st) for st in SHELL_STATEMENT.split(cmd)):
-        return False
-    return not re.search(r"(?:\bcd|\s-C)\s+[^;&|\n]*" + re.escape(repo.name) + r"/?[\"']?(?=[\s;&|]|$)", cmd)
+    """Whether a shell command, run in cwd, makes a git commit somewhere other than the home repo. A commit
+    in a directory that can't be told doesn't count: a false entry costs more than a missed one."""
+    where = Path(cwd) if cwd else None
+    for st in SHELL_STATEMENT.split(HEREDOC.sub(r"\1", cmd)):
+        if m := SHELL_CD.match(st):
+            where = _shell_dir(m.group(1), where)
+        elif (m := GIT_COMMIT.search(st)) and not re.search(r"\s--(?:dry-run|help)\b", st):
+            to = re.search(r"\s-C\s+" + SHELL_ARG, m.group())
+            target = _shell_dir(to.group(1), where) if to else where
+            if target and not _inside(target, repo):
+                return True
+    return False
 
 
 def lesson_changes(log: str) -> tuple[int, int, int, int]:
@@ -950,8 +976,9 @@ def task_repos(tf: Path) -> set[str]:
     """Lower-cased repo names on a task file's "Repos:" line (in its first 4 lines)."""
     head = "\n".join(read(tf).splitlines()[:4]).lower()
     m = re.search(r"repos:\s*([^\n|]+)", head)
-    names = re.sub(r"\([^)]*\)?", "", m.group(1)) if m else ""  # each repo may carry its own "(base main)"
-    return {s for n in names.split(",") if (s := n.strip(" `"))}
+    # each repo may carry its own "(base main)"; split on the commas outside parentheses
+    names = re.split(r",(?![^()]*\))", m.group(1)) if m else []
+    return {s for n in names if (s := n.split("(")[0].strip(" `"))}
 
 
 def match_tasks(repo: Path, cwd: Path) -> tuple[list[str], list[tuple[int, str]], list[str]]:
@@ -1068,6 +1095,7 @@ def cmd_hook_session_end() -> int:
     writes_seen: list[tuple[str, dt.datetime | None]] = []  # (journal date, when): writes the transcript shows
     candidates: list[tuple[dt.datetime, str]] = []  # (when, command): shell commands that may have written one
     scripts: dict[str, str] = {}  # file name -> content: files written in the session that would write the journal
+    start = ""  # the directory the session began in; SessionEnd's cwd may be a later one
     worked = headless = False  # real work, and a scripted run: both only matter for a session of 1-2 prompts
     for l in lines:  # one pass, one line in memory at a time
         m = TIMESTAMP.search(l)
@@ -1084,6 +1112,8 @@ def cmd_hook_session_end() -> int:
         except ValueError:
             continue
         when = _when(m.groups("") if m else None)
+        here = (obj.get("cwd") if isinstance(obj, dict) else "") or cwd  # where this record's tool call ran
+        start = start or here
         turns += [when for _ in _user_texts(obj, paste="(paste)")]
         for name, inp in _tool_uses(obj):
             target = _tool_target(name, inp)
@@ -1093,12 +1123,18 @@ def cmd_hook_session_end() -> int:
             if name not in SHELL_TOOLS:
                 if target[1]:  # reading today's journal is not writing one
                     writes_seen += [(d, when) for d in JOURNAL_FILE.findall(text)]
-                    worked = worked or (len(turns) < 3 and _edits_project(target[0], cwd, repo))
-                    body = str(inp.get("content") or "").replace("\\", "/")
+                    worked = worked or (len(turns) < 3 and _edits_project(target[0], {start, here}, repo))
+                    file = text.rsplit("/", 1)[-1]
+                    before = scripts.pop(file, "")
+                    body = str(inp.get("content") or "")
+                    if name != "Write":  # an edit adds its new text; a write replaces the file
+                        edits = inp.get("edits") if isinstance(inp.get("edits"), list) else [inp]
+                        body = "\n".join([before] + [str(e.get("new_string") or "") for e in edits if isinstance(e, dict)])
+                    body = body.replace("\\", "/")
                     if _may_write_journal(body):
-                        scripts[text.rsplit("/", 1)[-1]] = body
+                        scripts[file] = body
                 continue
-            worked = worked or (len(turns) < 3 and _commits_project(text, cwd, repo))
+            worked = worked or (len(turns) < 3 and _commits_project(text, here, repo))
             # Maybe: runs a script file written earlier in the session that writes the journal.
             if when:
                 candidates += [(when, f"{body}\n{text}") for s, body in scripts.items() if _runs_script(s, text)]
