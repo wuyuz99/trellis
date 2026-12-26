@@ -1084,7 +1084,7 @@ def cmd_hook_session_end() -> int:
         except ValueError:
             continue
         when = _when(m.groups("") if m else None)
-        turns += [when for _ in _user_texts(obj)]
+        turns += [when for _ in _user_texts(obj, paste="(paste)")]
         for name, inp in _tool_uses(obj):
             target = _tool_target(name, inp)
             if not target:
@@ -1191,8 +1191,10 @@ def _rule_sentences(text: str) -> list[str]:
 PASTED = re.compile(r"<pasted_content\b([^>]*)>.*?</pasted_content\1>", re.S)
 
 
-def _user_texts(obj):
-    """Yield text the user typed (not pastes, tool results, commands, or injected context)."""
+def _user_texts(obj, paste: str = "\n"):
+    """Yield text the user typed (not pastes, tool results, commands, or injected context).
+
+    `paste` stands in for each marked paste; SessionEnd passes a word, so a paste-only prompt still counts as one."""
     if not isinstance(obj, dict) or obj.get("type") != "user":
         return
     if obj.get("isMeta") or obj.get("isSidechain") or obj.get("isCompactSummary"):
@@ -1201,7 +1203,7 @@ def _user_texts(obj):
     blocks = [content] if isinstance(content, str) else [
         b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
     for text in blocks:
-        text = PASTED.sub("\n", text or "")  # first: a message may open with a paste and go on in the user's words
+        text = PASTED.sub(paste, text or "")  # first: a message may open with a paste and go on in the user's words
         if text.strip() and not text.lstrip().startswith("<") and not text.startswith("This session is being continued"):
             yield text
 

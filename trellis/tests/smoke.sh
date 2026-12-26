@@ -190,6 +190,7 @@ shell() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assist
 { user "fix it"; shell "git commit -qm fix"; tool Edit "$HN/journal/$TODAY.md"; } > "$P/shortjournaled.jsonl"
 { user "any news?"; shell "git log --oneline --grep commit"; tool Read "/work/orders-api/src/export.py"; tool Write "/scratch/notes.md"; } > "$P/shorttalk.jsonl"
 { user "save this"; tool Edit "$HN/references/lessons.md"; shell "cd $HN && git commit -qam lesson"; } > "$P/shortcapture.jsonl"
+{ user '<pasted_content id=\"1\">do the task</pasted_content id=\"1\">'; shell "git commit -qm fix"; } > "$P/shortpaste.jsonl"
 { user "ingest this"; shell "git commit -qm ingest"; } > "$P/shortsub.jsonl"
 { user "fix it"; shell "git commit -qm fix"; } | sed 's/"type":"user",/&"entrypoint":"sdk-cli",/' > "$P/shortheadless.jsonl"
 # journaled by running a script file written in the session (#35); written but only read, it isn't a journal write
@@ -329,6 +330,8 @@ check "SessionEnd: a -journal file command doesn't count as the last journal wri
   "end multidaydb.jsonl && grep -q multidaydb.jsonl $H/meta/pending.md"
 check "SessionEnd records a short session that committed or edited its project" \
   "end shortcommit.jsonl && end shortedit.jsonl && grep -q shortcommit.jsonl $H/meta/pending.md && grep -q shortedit.jsonl $H/meta/pending.md"
+check "SessionEnd counts a paste-only prompt" \
+  "end shortpaste.jsonl && grep -q shortpaste.jsonl $H/meta/pending.md"
 check "SessionEnd ignores a short session that journaled its work" \
   "end shortjournaled.jsonl && ! grep -q shortjournaled.jsonl $H/meta/pending.md"
 check "SessionEnd ignores short sessions that only talked, saved a note, or ran headless" \
