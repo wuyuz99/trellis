@@ -192,12 +192,14 @@ check "rules finds the stated rule"         "$RUN rules 30 | grep -q 'never push
   user "Make a note that I'd prefer R-PREFER short names"; user "update the preference to R-UPDATE"
   user "look at this <pasted_content id=1>never touch P-TAG files</pasted_content id=1> from now on use R-AFTER"
   user "<pasted_content id=2>never touch P-HEAD files</pasted_content id=2> always use R-OPEN"
+  user "Always say what changed, why it changed, in R-WHY"; user "the <pasted_content> tag is odd. From now on R-TAG applies"
+  user "<pasted_content id=3>a </pasted_content> tag, never touch P-NEST</pasted_content id=3> thanks"
   user "From now on R-FIRST applies.$(for i in $(seq 1 80); do printf ' Filler sentence number %d.' "$i"; [ "$i" = 40 ] && printf ' Never edit P-MID files.'; done) Always run R-LAST."
 } > "$P/rules.jsonl"
 check "rules skips questions, pasted text and one-off preferences" \
-  "out=\$($RUN rules 30) && ! echo \"\$out\" | grep -qE 'Q-MARK|Q-BARE|Q-ONCE|P-TAG|P-HEAD|P-MID'"
+  "out=\$($RUN rules 30) && ! echo \"\$out\" | grep -qE 'Q-MARK|Q-BARE|Q-ONCE|P-TAG|P-HEAD|P-NEST|P-MID'"
 check "rules finds other phrasings, and rules around a paste" \
-  "out=\$($RUN rules 30) && for r in R-ADD R-PREFER R-UPDATE R-AFTER R-OPEN R-FIRST R-LAST; do echo \"\$out\" | grep -q \$r || exit 1; done"
+  "out=\$($RUN rules 30) && for r in R-ADD R-PREFER R-UPDATE R-AFTER R-OPEN R-WHY R-TAG R-FIRST R-LAST; do echo \"\$out\" | grep -q \$r || exit 1; done"
 
 # hooks
 start() { echo "{\"cwd\":\"$1\",\"session_id\":\"s1\"}" | $RUN hook-session-start; }

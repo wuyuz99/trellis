@@ -654,7 +654,7 @@ def cmd_lessons(args: list[str]) -> int:
             show(l)
     elif mode == "--demote":
         c = [l for l in items if l["promoted"] and not l["demoted"] and (_days_since(l["last"]) or 0) >= STALE_DAYS]
-        print(f"{len(c)} demotion candidate(s) (promoted, not needed for {STALE_DAYS}+ days):")
+        print(f"{len(c)} demotion candidate(s) (promoted, not reinforced for {STALE_DAYS}+ days):")
         for l in c:
             show(l)
     elif mode == "--stale":
@@ -1111,8 +1111,16 @@ RULE_PATTERNS = re.compile(
     r"|stop [a-z]+ing"
     r"|add (a|this|that|the|another) (new )?rule|(update|change) (the|my|this) preferences?"
     r"|make a note\b.*\bprefer)\b")  # a bare "I'd prefer" is mostly about the work at hand
-RULE_QUESTION = re.compile(r"(?i)(^|[,;] )(why|how)\b|\?[\"'\u201d\u2019)\]]*$")
+RULE_QUESTION = re.compile(r"\?[\"'\u201d\u2019)\]]*$")
+ASKING = re.compile(r"(?i)(^|[,;] )(why|how)\b")  # a question typed without its "?"
 LONG_MESSAGE = 1500  # characters; longer is probably a paste, with the user's own words at either end
+
+
+def _states_rule(sent: str) -> bool:
+    """A rule phrase, not in a question. "why/how" after the phrase is part of the rule ("always say what
+    changed, why it changed")."""
+    rule, asking = RULE_PATTERNS.search(sent), ASKING.search(sent)
+    return bool(rule) and not RULE_QUESTION.search(sent) and not (asking and asking.start() < rule.start())
 
 
 def _rule_sentences(text: str) -> list[str]:
@@ -1122,10 +1130,11 @@ def _rule_sentences(text: str) -> list[str]:
     sents = [s for s in (" ".join(s.split()) for s in re.split(r"(?<=[.!?])\s+|\n+", text)) if s]
     if len(text) > LONG_MESSAGE and len(sents) > 6:
         sents = sents[:3] + sents[-3:]
-    return [s for s in sents if 8 <= len(s) <= 300 and RULE_PATTERNS.search(s) and not RULE_QUESTION.search(s)]
+    return [s for s in sents if 8 <= len(s) <= 300 and _states_rule(s)]
 
 
-PASTED = re.compile(r"<pasted_content\b.*?(</pasted_content[^>]*>|\Z)", re.S)
+# The closing tag repeats the opening one's id, so a tag inside the paste, or one merely mentioned, doesn't match.
+PASTED = re.compile(r"<pasted_content\b([^>]*)>.*?</pasted_content\1>", re.S)
 
 
 def _user_texts(obj):

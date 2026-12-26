@@ -10,5 +10,5 @@ Users describe the *work* ("I have a new task to fix the export timeout"), not a
 4. **Create the backend workspace** (worktree tool task or branch) per `references/backends.md`, with the same name as the task file so the hook can match them. Work with no branch goes in one shared scratch task, not a new task file.
 5. **Add one line to `tasks/active.md`.**
 6. Append a journal entry: `## <task> HH:MM` with "created; <one-line why>".
-7. **Pending sessions:** if the startup note (or, without one, `home_repo.py status`) counts any, offer the catch-up in the same reply as step 8.
-8. **Hand it off.** In a session running in the home repo, follow `handoff.md`, unless the user asked to work here. In a session elsewhere (e.g. already in the project), ask whether the work happens here or in another session; if another, follow `handoff.md`.
+7. **Pending sessions:** run `home_repo.py status`, unless the startup note already gave a count (it does only in the home repo). If there are any, offer the catch-up in the same reply as step 8.
+8. **Hand it off.** In a session running in the home repo, follow `handoff.md`, unless the user asked to work here or the task has no workspace (notes only). In a session elsewhere (e.g. already in the project), ask whether the work happens here or in another session; if another, follow `handoff.md`.
