@@ -13,5 +13,6 @@ Goal: in under a minute, the user knows what's on, and the agent has loaded the 
 3. Read `tasks/active.md` and the **latest** journal file only. Don't read older journals unless asked.
 4. If the backend has live state (open PRs, the worktree tool's task list), look it up now rather than trusting anything stored.
 5. Reply with: active tasks with the next step for each (from each task file's `## Next`), anything blocked, and one suggested focus. Keep it short. If the repo's map sets a format for this reply (such as a closing "Today's one thing:" line), follow it exactly: a line the owner wants at the end stays the last line, so put any question ("which one do you want to pick up?") before it, or leave the question out.
-6. When the user picks a task, read **that task file** before starting work. This is the main point: context should load at the start of work, not at the end.
+6. When the user picks a task, read **that task file** first. This is the main point: context should load at the start of work, not at the end.
 7. Append a journal line: `## start-of-day HH:MM` and a bullet listing the chosen focus.
+8. **Then hand it off.** In a session running in the home repo, follow `handoff.md` for the task's workspace instead of starting the work, unless the user asks to work here or the task has no workspace (notes only).

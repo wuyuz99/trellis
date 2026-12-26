@@ -31,6 +31,7 @@ The same steps apply to one task, a list ("close X, Y, Z"), or every merged task
 8. **Pattern log:** if any step caused friction, add `- Friction: <one-liner>`.
 9. **Secrets check:** run `home_repo.py check-notes <files you wrote>` (archive, lessons, backlog, journal) and remove what it flags (`capture.md`).
 10. **Commit** through `commit.md` (one commit for a bulk close).
+11. **Pending sessions:** if step 6's `status` counted any, offer the catch-up after the report (`end-session.md`). Entries about the task just closed are usually covered by its archive.
 
 ## Report
 
