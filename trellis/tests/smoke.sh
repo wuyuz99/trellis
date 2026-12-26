@@ -109,9 +109,9 @@ P="$HOME/.claude/projects/proj"
 PN=$(native "$P")
 HN=$(native "$H")
 TODAY=$(date +%F)
-# transcript records: user PROMPT [TIMESTAMP]; tool NAME FILE [TIMESTAMP] (default: today 10:00 UTC)
+# transcript records: user PROMPT [TIMESTAMP]; tool NAME FILE [TIMESTAMP] [MORE INPUT JSON] (default: today 10:00 UTC)
 user() { printf '{"type":"user","message":{"role":"user","content":"%s"},"cwd":"/work/orders-api","timestamp":"%s"}\n' "$1" "${2:-${TODAY}T10:00:00Z}"; }
-tool() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","name":"%s","input":{"file_path":"%s"}}]}}\n' "${3:-${TODAY}T10:00:00Z}" "$1" "$2"; }
+tool() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","name":"%s","input":{"file_path":"%s"%s}}]}}\n' "${3:-${TODAY}T10:00:00Z}" "$1" "$2" "${4:-}"; }
 { for m in "fix the export" "never push without my approval" "ok thanks"; do user "$m"; done; } > "$P/real.jsonl"
 { printf '{"type":"user","message":{"role":"user","content":"run the tests"},"cwd":"/work/orders-api"}\n'
   for i in 1 2 3 4; do printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]},"cwd":"/work/orders-api"}\n'; done; } > "$P/toolheavy.jsonl"
@@ -190,9 +190,10 @@ shell() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assist
 { user "fix it"; shell "git commit -qm fix"; tool Edit "$HN/journal/$TODAY.md"; } > "$P/shortjournaled.jsonl"
 { user "any news?"; shell "git log --oneline --grep commit"; tool Read "/work/orders-api/src/export.py"; tool Write "/scratch/notes.md"; } > "$P/shorttalk.jsonl"
 { user "save this"; tool Edit "$HN/references/lessons.md"; shell "cd $HN && git commit -qam lesson"; } > "$P/shortcapture.jsonl"
+{ user "ingest this"; shell "git commit -qm ingest"; } > "$P/shortsub.jsonl"
 { user "fix it"; shell "git commit -qm fix"; } | sed 's/"type":"user",/&"entrypoint":"sdk-cli",/' > "$P/shortheadless.jsonl"
 # journaled by running a script file written in the session (#35); written but only read, it isn't a journal write
-script() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","name":"Write","input":{"file_path":"/scratch/add_entry.py","content":"p = os.path.join(R, \\"journal\\", d + \\".md\\")\\nopen(p, \\"a\\").write(\\"## export-timeout\\")"}}]}}\n' "$NOW"; }
+script() { tool Write /scratch/add_entry.py "$NOW" ',"content":"p = os.path.join(R, \"journal\", d + \".md\")\nopen(p, \"a\").write(\"## export-timeout\")"'; }
 { for m in "fix it" "ok" "end of session"; do user "$m" "${D1}T10:00:00"; done
   script; shell "cd /scratch && python3 add_entry.py" "$NOW"; } > "$P/scriptfile.jsonl"
 { for m in "fix it" "ok" "end of session"; do user "$m" "${D1}T10:00:00"; done
@@ -332,6 +333,8 @@ check "SessionEnd ignores a short session that journaled its work" \
   "end shortjournaled.jsonl && ! grep -q shortjournaled.jsonl $H/meta/pending.md"
 check "SessionEnd ignores short sessions that only talked, saved a note, or ran headless" \
   "end shorttalk.jsonl && end shortcapture.jsonl && end shortheadless.jsonl && ! grep -qE 'short(talk|capture|headless).jsonl' $H/meta/pending.md"
+check "SessionEnd ignores a short session that committed from a home repo subfolder" \
+  "echo '{\"cwd\":\"$HN/notes/career\",\"transcript_path\":\"$PN/shortsub.jsonl\"}' | $RUN hook-session-end && ! grep -q shortsub.jsonl $H/meta/pending.md"
 check "SessionEnd accepts a journal entry written by running a script file" \
   "end scriptfile.jsonl && ! grep -q scriptfile.jsonl $H/meta/pending.md"
 check "SessionEnd records a session whose journal script was never run" \
