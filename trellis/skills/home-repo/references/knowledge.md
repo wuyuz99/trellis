@@ -37,7 +37,7 @@ journal bullet → task Gotcha → lesson (seen 1) → lesson (seen ≥3) → ru
 2. A check in a script or hook. For example, the commit guard here exists because a commit once emptied a file.
 3. A step in a routine checklist, or a new skill if it's a multi-step workflow. A new skill goes in the home repo's `skills/` folder if it has one (Home Repo pattern), so it's versioned with the lesson that produced it. Link or copy it into the current host's skill directory (`references/hosts.md`), or follow the repo's own installation step. Without a versioned `skills/` folder, use the host's skill directory directly.
 
-After promoting a lesson, mark it `(…; promoted: <where>)`. Keep it in lessons.md, since it still explains *why* the rule exists.
+After promoting a lesson, mark it `(…; promoted: <where>)`. Keep it in lessons.md, since it still explains *why* the rule exists. Startup recall skips promoted lessons (until they're marked `demoted:`), so promote to something that is loaded or enforced by itself; a reference file that is only opened on demand doesn't count.
 
 Checks are earned, not assumed: if a lesson has `seen: 1` and low cost, keep it as a lesson. A check that nothing ever trips is maintenance with no payoff.
 

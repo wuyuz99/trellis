@@ -538,14 +538,15 @@ LESSON_META = re.compile(r"\((?P<meta>[^()]*\b(?:seen|repo|last|from)\s*:[^()]*)
 STALE_DAYS = 90
 PROMOTE_AT = 3
 MAX_RECALL = 5
-RECALL_FIXED = 2  # top-ranked lessons shown every session; the other slots rotate per session
+RECALL_FIXED = 1  # top-ranked lessons shown every session; the other slots rotate per session
 
 
 def pick_recall(recalled: list[dict], seed: str) -> list[dict]:
     """The best RECALL_FIXED lessons, then a per-session rotation through the rest.
 
     A fixed ranking showed the same 5 lessons to every session from a repo (16 of 19 never
-    reinforced), so the remaining slots rotate, seeded by the session id to stay stable within one."""
+    reinforced), so the remaining slots rotate, seeded by the session id to stay stable within one.
+    With 2 fixed, 4 lessons still took a third of all slots, hence 1."""
     if len(recalled) <= MAX_RECALL:
         return recalled
     fixed, rest = recalled[:RECALL_FIXED], recalled[RECALL_FIXED:]
@@ -981,7 +982,9 @@ def print_context(data: dict) -> int:
         lines.append(f"[home-repo] {pointer} Record its decisions and gotchas there "
                      "(## Decisions, ## Gotchas), not in built-in memory.")
 
-    recalled = lessons_for(repo, cwd)
+    # A promoted lesson is already a rule, check or skill; 3 of them took 316 of 1055 slots. A demoted one
+    # is no longer enforced anywhere, so it can be recalled again.
+    recalled = [l for l in lessons_for(repo, cwd) if not l["promoted"] or l["demoted"]]
     if recalled:
         lines.append(f"[home-repo] Lessons for this repo (references/lessons.md; reinforce any that help):")
         for l in pick_recall(recalled, str(data.get("session_id") or "")):
@@ -996,7 +999,7 @@ def print_context(data: dict) -> int:
         oldest = min((m.group(1) for m in map(re.compile(r"^- (\d{4}-\d{2}-\d{2})").match, pend) if m), default="")
         since = f" (oldest {oldest})" if oldest else ""
         lines.append(f"[home-repo] {len(pend)} earlier session(s) ended without a journal entry{since}; "
-                     "offer to catch up (end-session.md, \"Catching up\").")
+                     "once the user's request is done, offer to catch up (end-session.md, \"Catching up\").")
     # Same for teardowns: listed in the home repo; each runs from its own "run from" directory, never inside
     # the workspace being removed or the home repo.
     if tear and _inside(cwd, repo):
@@ -1106,7 +1109,23 @@ RULE_PATTERNS = re.compile(
     r"|(don'?t|do not) (ever|again)"
     r"|no (auto(matic)?|more) [a-z]+"
     r"|remember (that|to)"
-    r"|stop [a-z]+ing)\b")
+    r"|stop [a-z]+ing"
+    r"|add (a|this|that|the|another) (new )?rule|(update|change) (the|my|this) preferences?"
+    r"|make a note\b.*\bprefer)\b")  # a bare "I'd prefer" is mostly about the work at hand
+RULE_QUESTION = re.compile(r"(?i)(^|[,;] )(why|how)\b|\?[\"'\u201d\u2019)\]]*$")
+PASTED = re.compile(r"<pasted_content\b.*?(</pasted_content[^>]*>|\Z)", re.S)
+LONG_MESSAGE = 1500  # characters; longer is probably a paste, with the user's own words at either end
+
+
+def _rule_sentences(text: str) -> list[str]:
+    """Sentences that may state a standing rule: no questions, and only the ends of a long message.
+
+    Of 20 false matches in the third Trellis report, 9 were questions and 5 pasted text."""
+    text = PASTED.sub("\n", text)
+    sents = [s for s in (" ".join(s.split()) for s in re.split(r"(?<=[.!?])\s+|\n+", text)) if s]
+    if len(text) > LONG_MESSAGE and len(sents) > 6:
+        sents = sents[:3] + sents[-3:]
+    return [s for s in sents if 8 <= len(s) <= 300 and RULE_PATTERNS.search(s) and not RULE_QUESTION.search(s)]
 
 
 def _user_texts(obj):
@@ -1280,9 +1299,8 @@ def cmd_rules(args: list[str]) -> int:
             except ValueError:
                 continue
             for text in _user_texts(obj):
-                for sent in re.split(r"(?<=[.!?])\s+|\n+", text):
-                    sent = " ".join(sent.split())
-                    if 8 <= len(sent) <= 300 and RULE_PATTERNS.search(sent) and sent.lower() not in seen:
+                for sent in _rule_sentences(text):
+                    if sent.lower() not in seen:
                         seen.add(sent.lower())
                         where = Path(str(obj.get("cwd") or "")).name or "?"
                         found.append((str(obj.get("timestamp", ""))[:10], where, sent[:200]))
