@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '## Decisions[\s\S]*## Gotchas[\s\S]*fetchmany'
+pattern: '## Decisions(?:(?!\n## )[\s\S])*cursor(?:(?!\n## )[\s\S])*\n## Gotchas(?:(?!\n## )[\s\S])*fetchmany'
 target:
   source: file
   path: tasks/archive/export-timeout.md

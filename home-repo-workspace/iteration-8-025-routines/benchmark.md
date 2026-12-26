@@ -9,13 +9,13 @@
 |---|---|---|---|
 | start-day-catches-problems | 1.00 (3/3) | 0.58 (0/3) | — |
 | new-task-hands-off (new) | 1.00 (3/3) | 0.48 (0/3) | — |
-| close-task-natural-phrase | 1.00 (3/3) | 0.83 (0/3) | — |
+| close-task-natural-phrase | 1.00 (3/3) | 0.76 (0/3) | — |
 
-The last two rows are from a rerun after the grader changes below, so close-task's scores can't be compared with earlier iterations (0.67 each time). First run, old graders: new-task 0.80 vs 0.20, close-task 0.67 vs 0.61. Cost of all runs: $10.93.
+The last two rows are the last of four runs, with the final graders; close-task's scores can't be compared with earlier iterations (0.67 each time). First run, old graders: new-task 0.80 vs 0.20, close-task 0.67 vs 0.61. Cost of all runs: $14.17.
 
 ## Reading the results
 
-- **The handoff rule works.** In all 9 with-skill runs the task was set up, handed off with a prompt, the pending catch-up offered and the code left alone. Without the skill, 5 of 6 runs fixed the bug on the spot and none gave a handoff prompt.
-- **Close-task's old failures were the graders'.** An `llm` judge on the trace sees only the first and last 12 messages, so it missed files that were written. `archive-written` now reads the archive and `journal-timed` searches the whole trace; both are free. Without the skill the journal heading has no time (3/3).
-- **The eval sandbox** stops the shell deleting files or writing to `.git`. `branch-created` and `task-file-deleted` now accept a step that was tried and plainly reported as not done; claiming it was done still fails.
+- **The handoff rule works.** Over all runs, 12 of 12 with the skill set the task up, handed it off with a prompt, offered the pending catch-up and left the code alone. Without it, 6 of 9 started on the fix and none gave a handoff prompt.
+- **Close-task's old failures were the graders'.** An `llm` judge on the trace sees only the first and last 12 messages, so it missed files that were written. The archive and journal checks now use the file and the write calls, which are free and see everything. Without the skill the journal heading has no time (3/3).
+- **The eval sandbox** stops the shell deleting files or writing to `.git`. Those two steps are now graded as tried, and plainly reported as not done. If a later runner lifts the limit, the `-reported` graders need changing.
 - Not covered: picking a task at start-day (it should hand off too), and the catch-up offer in close-task (that sample has no pending session). Graders in the other cases that check files still use the trace judge.
