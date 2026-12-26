@@ -191,12 +191,13 @@ check "rules finds the stated rule"         "$RUN rules 30 | grep -q 'never push
 { user "Why does it always print Q-MARK twice?"; user "for this one, why always Q-BARE"; user "I would prefer Q-ONCE here"; user "Add a rule: tabs in R-ADD files"
   user "Make a note that I'd prefer R-PREFER short names"; user "update the preference to R-UPDATE"
   user "look at this <pasted_content id=1>never touch P-TAG files</pasted_content id=1> from now on use R-AFTER"
+  user "<pasted_content id=2>never touch P-HEAD files</pasted_content id=2> always use R-OPEN"
   user "From now on R-FIRST applies.$(for i in $(seq 1 80); do printf ' Filler sentence number %d.' "$i"; [ "$i" = 40 ] && printf ' Never edit P-MID files.'; done) Always run R-LAST."
 } > "$P/rules.jsonl"
 check "rules skips questions, pasted text and one-off preferences" \
-  "out=\$($RUN rules 30) && ! echo \"\$out\" | grep -qE 'Q-MARK|Q-BARE|Q-ONCE|P-TAG|P-MID'"
+  "out=\$($RUN rules 30) && ! echo \"\$out\" | grep -qE 'Q-MARK|Q-BARE|Q-ONCE|P-TAG|P-HEAD|P-MID'"
 check "rules finds other phrasings, and rules around a paste" \
-  "out=\$($RUN rules 30) && for r in R-ADD R-PREFER R-UPDATE R-AFTER R-FIRST R-LAST; do echo \"\$out\" | grep -q \$r || exit 1; done"
+  "out=\$($RUN rules 30) && for r in R-ADD R-PREFER R-UPDATE R-AFTER R-OPEN R-FIRST R-LAST; do echo \"\$out\" | grep -q \$r || exit 1; done"
 
 # hooks
 start() { echo "{\"cwd\":\"$1\",\"session_id\":\"s1\"}" | $RUN hook-session-start; }

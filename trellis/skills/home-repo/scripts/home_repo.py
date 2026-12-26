@@ -629,7 +629,7 @@ def cmd_lessons(args: list[str]) -> int:
 
     def show(l):
         meta = (f"seen {l['seen']}, last {l['last']}, repo {','.join(l['repo']) or '-'}"
-                + (f", cost {l['cost']}" if l["cost"] else "")) if l["seen"] is not None else "no metadata"
+                + "".join(f", {k} {l[k]}" for k in ("cost", "promoted", "demoted") if l[k])) if l["seen"] is not None else "no metadata"
         print(f"  L{l['line']} [{l['area']}] {l['text'][:140]}  ({meta})")
 
     if mode == "--find":
@@ -657,7 +657,6 @@ def cmd_lessons(args: list[str]) -> int:
         print(f"{len(c)} demotion candidate(s) (promoted, not needed for {STALE_DAYS}+ days):")
         for l in c:
             show(l)
-            print(f"      promoted: {l['promoted']}")
     elif mode == "--stale":
         c = [l for l in items if (l["seen"] or 0) <= 1 and not l["promoted"] and (_days_since(l["last"]) or 0) >= STALE_DAYS]
         print(f"{len(c)} stale lesson(s) (seen once, untouched {STALE_DAYS}+ days):")
@@ -1113,23 +1112,24 @@ RULE_PATTERNS = re.compile(
     r"|add (a|this|that|the|another) (new )?rule|(update|change) (the|my|this) preferences?"
     r"|make a note\b.*\bprefer)\b")  # a bare "I'd prefer" is mostly about the work at hand
 RULE_QUESTION = re.compile(r"(?i)(^|[,;] )(why|how)\b|\?[\"'\u201d\u2019)\]]*$")
-PASTED = re.compile(r"<pasted_content\b.*?(</pasted_content[^>]*>|\Z)", re.S)
 LONG_MESSAGE = 1500  # characters; longer is probably a paste, with the user's own words at either end
 
 
 def _rule_sentences(text: str) -> list[str]:
     """Sentences that may state a standing rule: no questions, and only the ends of a long message.
 
-    Of 20 false matches in the third Trellis report, 9 were questions and 5 pasted text."""
-    text = PASTED.sub("\n", text)
+    Of 20 false matches in the third Trellis report, 9 were questions and 5 pasted text (_user_texts drops marked pastes)."""
     sents = [s for s in (" ".join(s.split()) for s in re.split(r"(?<=[.!?])\s+|\n+", text)) if s]
     if len(text) > LONG_MESSAGE and len(sents) > 6:
         sents = sents[:3] + sents[-3:]
     return [s for s in sents if 8 <= len(s) <= 300 and RULE_PATTERNS.search(s) and not RULE_QUESTION.search(s)]
 
 
+PASTED = re.compile(r"<pasted_content\b.*?(</pasted_content[^>]*>|\Z)", re.S)
+
+
 def _user_texts(obj):
-    """Yield text the user typed (not tool results, commands, or injected context)."""
+    """Yield text the user typed (not pastes, tool results, commands, or injected context)."""
     if not isinstance(obj, dict) or obj.get("type") != "user":
         return
     if obj.get("isMeta") or obj.get("isSidechain") or obj.get("isCompactSummary"):
@@ -1138,7 +1138,8 @@ def _user_texts(obj):
     blocks = [content] if isinstance(content, str) else [
         b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
     for text in blocks:
-        if text and not text.lstrip().startswith("<") and not text.startswith("This session is being continued"):
+        text = PASTED.sub("\n", text or "")  # first: a message may open with a paste and go on in the user's words
+        if text.strip() and not text.lstrip().startswith("<") and not text.startswith("This session is being continued"):
             yield text
 
 
