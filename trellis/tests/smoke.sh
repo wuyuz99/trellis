@@ -184,6 +184,19 @@ shell() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assist
   for m in "back" "fix" "more"; do user "$m" "${D1}T10:00:00"; done
   shell "python -c 'open(os.path.join(R, \\\"journal\\\", d + \\\".md\\\"), \\\"a\\\").write(\\\"## export-timeout\\\")'" "$NOW"
   user "thanks" "$NOW"; } > "$P/multidayscript.jsonl"
+# short sessions (#34): real work is a commit, or an edit under the session's directory
+{ user "fix it"; shell "git -C /work/orders-api commit -qm fix"; } > "$P/shortcommit.jsonl"
+{ user "fix it"; user "thanks"; tool Edit "/work/orders-api/src/export.py"; } > "$P/shortedit.jsonl"
+{ user "fix it"; shell "git commit -qm fix"; tool Edit "$HN/journal/$TODAY.md"; } > "$P/shortjournaled.jsonl"
+{ user "any news?"; shell "git log --oneline --grep commit"; tool Read "/work/orders-api/src/export.py"; tool Write "/scratch/notes.md"; } > "$P/shorttalk.jsonl"
+{ user "save this"; tool Edit "$HN/references/lessons.md"; shell "cd $HN && git commit -qam lesson"; } > "$P/shortcapture.jsonl"
+{ user "fix it"; shell "git commit -qm fix"; } | sed 's/"type":"user",/&"entrypoint":"sdk-cli",/' > "$P/shortheadless.jsonl"
+# journaled by running a script file written in the session (#35); written but only read, it isn't a journal write
+script() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","name":"Write","input":{"file_path":"/scratch/add_entry.py","content":"p = os.path.join(R, \\"journal\\", d + \\".md\\")\\nopen(p, \\"a\\").write(\\"## export-timeout\\")"}}]}}\n' "$NOW"; }
+{ for m in "fix it" "ok" "end of session"; do user "$m" "${D1}T10:00:00"; done
+  script; shell "cd /scratch && python3 add_entry.py" "$NOW"; } > "$P/scriptfile.jsonl"
+{ for m in "fix it" "ok" "end of session"; do user "$m" "${D1}T10:00:00"; done
+  script; shell "cat /scratch/add_entry.py" "$NOW"; } > "$P/scriptunrun.jsonl"
 { user "x"; tool Read "${HN}-workspace/iteration-1/sibling.md"; tool Read "$HN/tasks/active.md"; } > "$P/sibling.jsonl"
 
 check "usage runs, ignores a sibling folder" "out=\$($RUN usage 30) && echo \"\$out\" | grep -q 'tasks/active.md' && ! echo \"\$out\" | grep -q 'sibling'"
@@ -244,6 +257,14 @@ cp "$T/lessons.bak" "$H/references/lessons.md"
 printf -- '## git\n- Check the staged diff for emptied files before committing. (repo: *; seen: 1; last: 2026-11-20; cost: high)\n' >> "$H/references/lessons.md"
 check "SessionStart recalls lessons tagged repo: *" \
   "start /work/orders-api | grep -q 'staged diff for emptied files'"
+# a workspace root named after its task isn't a repo itself: recall uses every repo on the task's Repos: line (#36)
+printf '# Split\n\nTicket: none | Backend: none | Repos: billing (base main), `ledger` (base dev)\n' > "$H/tasks/split-ledger.md"
+printf -- '- Ledger lesson. (repo: ledger; seen: 1; last: 2026-11-20)\n' >> "$H/references/lessons.md"
+check "SessionStart recalls lessons for the repos of the task a workspace is named after" \
+  "start /work/split-ledger | grep -q 'Ledger lesson' && start /work/split-ledger-review | grep -q 'Ledger lesson'"
+check "SessionStart doesn't recall a sibling repo's lessons in a plain repo directory" \
+  "start /work/billing | grep -q 'tasks/split-ledger.md' && ! start /work/billing | grep -q 'Ledger lesson'"
+rm "$H/tasks/split-ledger.md"
 check "SessionEnd records a real unjournaled session" \
   "end real.jsonl && grep -q real.jsonl $H/meta/pending.md"
 check "SessionEnd ignores a 1-prompt session with tool results" \
@@ -305,6 +326,16 @@ check "SessionEnd records a session that only touched a SQLite -journal file" \
   "end dbjournal.jsonl && grep -q dbjournal.jsonl $H/meta/pending.md"
 check "SessionEnd: a -journal file command doesn't count as the last journal write" \
   "end multidaydb.jsonl && grep -q multidaydb.jsonl $H/meta/pending.md"
+check "SessionEnd records a short session that committed or edited its project" \
+  "end shortcommit.jsonl && end shortedit.jsonl && grep -q shortcommit.jsonl $H/meta/pending.md && grep -q shortedit.jsonl $H/meta/pending.md"
+check "SessionEnd ignores a short session that journaled its work" \
+  "end shortjournaled.jsonl && ! grep -q shortjournaled.jsonl $H/meta/pending.md"
+check "SessionEnd ignores short sessions that only talked, saved a note, or ran headless" \
+  "end shorttalk.jsonl && end shortcapture.jsonl && end shortheadless.jsonl && ! grep -qE 'short(talk|capture|headless).jsonl' $H/meta/pending.md"
+check "SessionEnd accepts a journal entry written by running a script file" \
+  "end scriptfile.jsonl && ! grep -q scriptfile.jsonl $H/meta/pending.md"
+check "SessionEnd records a session whose journal script was never run" \
+  "end scriptunrun.jsonl && grep -q scriptunrun.jsonl $H/meta/pending.md"
 check "SessionStart shows pending sessions only in the home repo" \
   "! start /work/orders-api | grep -q 'without a journal entry' && start $HN | grep -q 'without a journal entry (oldest '"
 mkdir -p "$T/ws/old-task/sub"

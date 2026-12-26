@@ -595,20 +595,30 @@ def current_repo_name(cwd: Path) -> str | None:
 
 
 def lessons_for(repo: Path, cwd: Path) -> list[dict]:
-    """Lessons tagged for the current repo, then lessons tagged `*` (anywhere).
+    """Lessons tagged for the current repo, then for the other repos of the directory's task, then `*` (anywhere).
 
+    The task's repos matter in a workspace root that holds several repos and isn't one itself. Only a task the
+    directory is named after counts: one matched by a shared repo would pull in repos that aren't here.
     Repo lessons: most-reinforced, then most recent. `*` lessons follow: those whose area matches
     an area of the repo's own lessons first, then high-cost ones, then most-reinforced."""
     name = current_repo_name(cwd)
     parts = {p.lower() for p in cwd.parts}
-    hits, anywhere = [], []
+    named, parent, _ = match_tasks(repo, cwd)
+    if not named and parent:
+        named = [max(parent)[1]]  # the longest name, as in the startup pointer
+    task_tags = {r for rel in named for r in task_repos(repo / rel)}
+    hits, task_hits, anywhere = [], [], []
     for l in parse_lessons(repo):
         tags = [t for t in l["repo"] if t != "*"]
         if (name and name in tags) or (parts & set(tags)):
             hits.append(l)
+        elif task_tags & set(tags):
+            task_hits.append(l)
         elif "*" in l["repo"]:
             anywhere.append(l)
-    hits.sort(key=lambda l: (l["seen"] or 0, l["last"] or ""), reverse=True)
+    for group in (hits, task_hits):
+        group.sort(key=lambda l: (l["seen"] or 0, l["last"] or ""), reverse=True)
+    hits += task_hits
     areas = {l["area"] for l in hits}
     anywhere.sort(key=lambda l: (l["area"] in areas, (l["cost"] or "").lower().startswith("high"),
                                  l["seen"] or 0, l["last"] or ""), reverse=True)
@@ -716,6 +726,9 @@ SHELL_STATEMENT = re.compile(r"\n|;|&&|\|\|")
 # the command itself carries that heading's name (so another session's entry doesn't count for this one).
 ENTRY_HEADING = re.compile(r"(?m)^##\s+(.*?)\s+(\d{1,2}):(\d{2})\b")
 ENTRY_WINDOW = dt.timedelta(minutes=10)
+# A session of 1-2 prompts is recorded only if it did real work: a git commit, or an edit in its own directory.
+GIT_COMMIT = re.compile(r"(?:^|\s)git(?:\s+-[cC]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|\s+--?[\w-]+(?:=\S+)?)*\s+commit(?![\w-])")
+HEADLESS = re.compile(r'"entrypoint"\s*:\s*"sdk')  # claude -p and the Agent SDK: scripted, usually one prompt
 PENDING_MAX_AGE = 7  # days: a session whose last prompt is older than this isn't worth catching up
 
 
@@ -752,6 +765,26 @@ def _tool_target(name: str, inp: dict) -> tuple[str, bool] | None:
         return cmd, bool(SHELL_WRITE.search(cmd))
     path = inp.get("file_path") or inp.get("path") or inp.get("notebook_path")
     return (str(path), name in WRITE_TOOLS) if path else None
+
+
+def _runs_script(name: str, cmd: str) -> bool:
+    """Whether a shell command runs the script file `name`: as the command itself, or through an interpreter."""
+    rx = re.compile(r"""(?:^\s*(?:[&.]\s+)?["']?(?:[^\s"']*/)?"""
+                    r"""|(?:^|[\s/])(?:python[\d.]*|py|node|bash|sh|zsh|pwsh|powershell)(?:\.exe)?["']?\s(?:.*[\s"'/])?)"""
+                    + re.escape(name) + r"""(?=["'\s]|$)""")
+    return any(rx.search(st) for st in SHELL_STATEMENT.split(cmd))
+
+
+def _edits_project(path: str, cwd: str, repo: Path) -> bool:
+    """Whether an edited file is the session's own work: under its directory, not a scratch file or a home-repo note."""
+    return bool(cwd) and _inside(Path(cwd, path), Path(cwd)) and not _inside(Path(cwd, path), repo)
+
+
+def _commits_project(cmd: str, repo: Path) -> bool:
+    """Whether a shell command makes a git commit, unless it goes to the home repo (cd <repo>, git -C <repo>)."""
+    if not any(GIT_COMMIT.search(st) for st in SHELL_STATEMENT.split(cmd)):
+        return False
+    return not re.search(r"(?:\bcd|\s-C)\s+[^;&|\n]*" + re.escape(repo.name) + r"/?[\"']?(?=[\s;&|]|$)", cmd)
 
 
 def lesson_changes(log: str) -> tuple[int, int, int, int]:
@@ -915,8 +948,9 @@ def cmd_context() -> int:
 def task_repos(tf: Path) -> set[str]:
     """Lower-cased repo names on a task file's "Repos:" line (in its first 4 lines)."""
     head = "\n".join(read(tf).splitlines()[:4]).lower()
-    m = re.search(r"repos:\s*([^\n(|]+)", head)
-    return {s for n in m.group(1).split(",") if (s := n.strip(" `"))} if m else set()
+    m = re.search(r"repos:\s*([^\n|]+)", head)
+    names = re.sub(r"\([^)]*\)?", "", m.group(1)) if m else ""  # each repo may carry its own "(base main)"
+    return {s for n in names.split(",") if (s := n.strip(" `"))}
 
 
 def match_tasks(repo: Path, cwd: Path) -> tuple[list[str], list[tuple[int, str]], list[str]]:
@@ -1026,13 +1060,16 @@ def cmd_hook_session_end() -> int:
     stamps: set[tuple[str, str]] = set()  # (minute, offset) of every record: the dates the session spanned
     writes_seen: list[tuple[str, dt.datetime | None]] = []  # (journal date, when): writes the transcript shows
     candidates: list[tuple[dt.datetime, str]] = []  # (when, command): shell commands that may have written one
+    scripts: dict[str, str] = {}  # file name -> content: files written in the session that would write the journal
+    worked = headless = False  # real work, and a scripted run: both only matter for a session of 1-2 prompts
     for l in lines:  # one pass, one line in memory at a time
         m = TIMESTAMP.search(l)
         if m:
             stamps.add(m.groups(""))
-        # only typed prompts and journal-related tool calls need parsing; tool results are the bulk
-        if not ('"user"' in l and '"tool_result"' not in l) and not ('"tool_use"' in l and "journal" in l):
+        # only typed prompts and tool calls need parsing; tool results are the bulk
+        if not ('"user"' in l and '"tool_result"' not in l) and '"tool_use"' not in l:
             continue
+        headless = headless or bool(HEADLESS.search(l))
         try:
             obj = json.loads(l)
         except ValueError:
@@ -1047,7 +1084,15 @@ def cmd_hook_session_end() -> int:
             if name not in SHELL_TOOLS:
                 if target[1]:  # reading today's journal is not writing one
                     writes_seen += [(d, when) for d in JOURNAL_FILE.findall(text)]
+                    worked = worked or _edits_project(target[0], cwd, repo)
+                    body = str(inp.get("content") or "").replace("\\", "/")
+                    if JOURNAL_REF.search(body) and (SHELL_WRITE_ANY.search(body) or SCRIPT_WRITE.search(body)):
+                        scripts[text.rsplit("/", 1)[-1]] = body
                 continue
+            worked = worked or _commits_project(text, repo)
+            # Maybe: runs a script file written earlier in the session that writes the journal.
+            if when:
+                candidates += [(when, f"{body}\n{text}") for s, body in scripts.items() if _runs_script(s, text)]
             # Certain: a statement's write targets a dated journal path itself (see SHELL_TO_JOURNAL).
             dated = {g for st in SHELL_STATEMENT.split(text) for m2 in SHELL_TO_JOURNAL.finditer(st)
                      for g in m2.groups() if g}
@@ -1062,7 +1107,7 @@ def cmd_hook_session_end() -> int:
     days = {dt.date.today().isoformat()}
     times = [t for t in (_when(s) for s in stamps) if t]
     days |= {t.date().isoformat() for t in times}
-    if len(turns) < 3:
+    if not turns or (len(turns) < 3 and (headless or not worked)):
         return 0  # trivial session; not worth journaling
     typed = [t for t in turns if t]
     if typed and max(typed) < dt.datetime.now().astimezone() - dt.timedelta(days=PENDING_MAX_AGE):
