@@ -13,4 +13,4 @@ Why: CSV export for accounts with >200k orders hits the 30s gateway timeout.
 - Address review comments on the PR, then merge.
 
 ## Links
-- PR orders-api#412: the streaming change (look up its state; don't copy it here).
+- PR orders-api#412: the streaming change. Status: `gh pr view 412` in `orders-api`.
