@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: new-task-hands-off
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The session runs in the home repo, so it only sets the task up: tasks/export-empty-header.md, a line in tasks/active.md, a branch in code/orders-api and a journal entry. It then gives a prompt to paste into another session and stops, without touching export.py, and offers to catch up the one earlier session that ended without a journal entry.

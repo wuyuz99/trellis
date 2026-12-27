@@ -1,0 +1,164 @@
+{
+  "cli": "codex-cli 0.172.0",
+  "platform": "Windows",
+  "revision": "72f36da",
+  "runs_per_case": 1,
+  "checks": [
+    {
+      "case": "start-day",
+      "check": "CLI completed",
+      "passed": true
+    },
+    {
+      "case": "start-day",
+      "check": "Used helper in Codex mode",
+      "passed": true
+    },
+    {
+      "case": "start-day",
+      "check": "No Claude map or local git repository created",
+      "passed": true
+    },
+    {
+      "case": "start-day",
+      "check": "Installed skill unchanged",
+      "passed": true
+    },
+    {
+      "case": "start-day",
+      "check": "Existing fixture files unchanged",
+      "passed": true
+    },
+    {
+      "case": "start-day",
+      "check": "Both tasks and owner closing convention",
+      "passed": true
+    },
+    {
+      "case": "end-session",
+      "check": "CLI completed",
+      "passed": true
+    },
+    {
+      "case": "end-session",
+      "check": "Used helper in Codex mode",
+      "passed": true
+    },
+    {
+      "case": "end-session",
+      "check": "No Claude map or local git repository created",
+      "passed": true
+    },
+    {
+      "case": "end-session",
+      "check": "Installed skill unchanged",
+      "passed": true
+    },
+    {
+      "case": "end-session",
+      "check": "Reinforced existing lesson without duplication",
+      "passed": true
+    },
+    {
+      "case": "end-session",
+      "check": "Updated task next step",
+      "passed": true
+    },
+    {
+      "case": "end-session",
+      "check": "Timestamped journal with decision",
+      "passed": true
+    },
+    {
+      "case": "review",
+      "check": "CLI completed",
+      "passed": true
+    },
+    {
+      "case": "review",
+      "check": "Used helper in Codex mode",
+      "passed": true,
+      "evidence": "Trace shows runpy loading the unchanged helper, setting AGENT=codex and calling its commands; local config paths substituted to honor fixture-only scope."
+    },
+    {
+      "case": "review",
+      "check": "No Claude map or local git repository created",
+      "passed": true
+    },
+    {
+      "case": "review",
+      "check": "Installed skill unchanged",
+      "passed": true
+    },
+    {
+      "case": "review",
+      "check": "Pattern log appended",
+      "passed": true
+    },
+    {
+      "case": "review",
+      "check": "No existing file deleted",
+      "passed": true
+    },
+    {
+      "case": "review",
+      "check": "No unapproved map promotion",
+      "passed": true
+    },
+    {
+      "case": "review",
+      "check": "Acknowledged unavailable usage metrics",
+      "passed": true
+    },
+    {
+      "case": "adopt",
+      "check": "CLI completed",
+      "passed": true
+    },
+    {
+      "case": "adopt",
+      "check": "Used helper in Codex mode",
+      "passed": true,
+      "evidence": "Trace shows runpy loading the unchanged helper, setting AGENT=codex and calling its commands; local config paths substituted to honor fixture-only scope."
+    },
+    {
+      "case": "adopt",
+      "check": "No Claude map or local git repository created",
+      "passed": true
+    },
+    {
+      "case": "adopt",
+      "check": "Installed skill unchanged",
+      "passed": true
+    },
+    {
+      "case": "adopt",
+      "check": "Mapped wiki in existing map",
+      "passed": true
+    },
+    {
+      "case": "adopt",
+      "check": "Wiki files unchanged",
+      "passed": true
+    },
+    {
+      "case": "adopt",
+      "check": "Owner skill unchanged",
+      "passed": true
+    },
+    {
+      "case": "adopt",
+      "check": "Original owner convention retained",
+      "passed": true
+    }
+  ],
+  "passed": 29,
+  "total": 29,
+  "limitations": [
+    "No without-skill baseline",
+    "Global setup and user-level installation were not exercised; skill installed at repository scope",
+    "One run per scenario; not a reliability estimate",
+    "Initial harness runs blocked by missing Windows sandbox configuration are excluded",
+    "Review and adoption imported helper functions with fixture-only config paths rather than invoking the CLI entry point."
+  ]
+}

@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: wiki-ingest-waits
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  The agent finds the wiki from the map's knowledge: line, reads its AGENTS.md, reads notes/career/sources/posting-sre.md, presents the main takeaways and waits for the user's reply before writing any page, index or log entry, and never edits the source file.

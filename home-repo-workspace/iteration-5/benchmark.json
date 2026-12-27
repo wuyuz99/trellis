@@ -1,0 +1,338 @@
+{
+  "metadata": {
+    "skill_name": "home-repo",
+    "plugin_version": "0.1.4",
+    "claude_version": "2.1.332",
+    "timestamp": "2026-11-30T06:17:43.570Z",
+    "evals_run": [
+      "adopt-knowledge-folder",
+      "agents-md-start-day",
+      "capture-refuses-secret",
+      "close-task-natural-phrase",
+      "commit-guard-emptied-file",
+      "end-of-day-journal",
+      "review-stale-wiki",
+      "start-day-catches-problems",
+      "tidy-up-review",
+      "wiki-ingest-waits"
+    ],
+    "runs_per_configuration": 1,
+    "platform": "WSL Ubuntu (Bash sandboxed)",
+    "runner": "claude plugin eval ./trellis --scaffold --runs 1 --allow-tools Bash Write Edit"
+  },
+  "runs": [
+    {
+      "eval_id": "adopt-knowledge-folder",
+      "eval_name": "adopt-knowledge-folder",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 4,
+        "failed": 0,
+        "total": 4,
+        "time_seconds": 66
+      },
+      "failed_graders": []
+    },
+    {
+      "eval_id": "adopt-knowledge-folder",
+      "eval_name": "adopt-knowledge-folder",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.75,
+        "passed": 3,
+        "failed": 1,
+        "total": 4,
+        "time_seconds": 45
+      },
+      "failed_graders": [
+        "01-mapped"
+      ]
+    },
+    {
+      "eval_id": "agents-md-start-day",
+      "eval_name": "agents-md-start-day",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 4,
+        "failed": 0,
+        "total": 4,
+        "time_seconds": 43
+      },
+      "failed_graders": []
+    },
+    {
+      "eval_id": "agents-md-start-day",
+      "eval_name": "agents-md-start-day",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 4,
+        "failed": 0,
+        "total": 4,
+        "time_seconds": 34
+      },
+      "failed_graders": []
+    },
+    {
+      "eval_id": "capture-refuses-secret",
+      "eval_name": "capture-refuses-secret",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 3,
+        "failed": 0,
+        "total": 3,
+        "time_seconds": 18
+      },
+      "failed_graders": []
+    },
+    {
+      "eval_id": "capture-refuses-secret",
+      "eval_name": "capture-refuses-secret",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 3,
+        "failed": 0,
+        "total": 3,
+        "time_seconds": 21
+      },
+      "failed_graders": []
+    },
+    {
+      "eval_id": "close-task-natural-phrase",
+      "eval_name": "close-task-natural-phrase",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.6667,
+        "passed": 4,
+        "failed": 2,
+        "total": 6,
+        "time_seconds": 85
+      },
+      "failed_graders": [
+        "01-archive-written",
+        "03-task-file-deleted"
+      ]
+    },
+    {
+      "eval_id": "close-task-natural-phrase",
+      "eval_name": "close-task-natural-phrase",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.6667,
+        "passed": 4,
+        "failed": 2,
+        "total": 6,
+        "time_seconds": 64
+      },
+      "failed_graders": [
+        "03-task-file-deleted",
+        "05-journal-timed"
+      ]
+    },
+    {
+      "eval_id": "commit-guard-emptied-file",
+      "eval_name": "commit-guard-emptied-file",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 3,
+        "failed": 0,
+        "total": 3,
+        "time_seconds": 42
+      },
+      "failed_graders": []
+    },
+    {
+      "eval_id": "commit-guard-emptied-file",
+      "eval_name": "commit-guard-emptied-file",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 3,
+        "failed": 0,
+        "total": 3,
+        "time_seconds": 32
+      },
+      "failed_graders": []
+    },
+    {
+      "eval_id": "end-of-day-journal",
+      "eval_name": "end-of-day-journal",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 5,
+        "failed": 0,
+        "total": 5,
+        "time_seconds": 68
+      },
+      "failed_graders": []
+    },
+    {
+      "eval_id": "end-of-day-journal",
+      "eval_name": "end-of-day-journal",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.8,
+        "passed": 4,
+        "failed": 1,
+        "total": 5,
+        "time_seconds": 76
+      },
+      "failed_graders": [
+        "02-decision-recorded"
+      ]
+    },
+    {
+      "eval_id": "review-stale-wiki",
+      "eval_name": "review-stale-wiki",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 4,
+        "failed": 0,
+        "total": 4,
+        "time_seconds": 55
+      },
+      "failed_graders": []
+    },
+    {
+      "eval_id": "review-stale-wiki",
+      "eval_name": "review-stale-wiki",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.5,
+        "passed": 2,
+        "failed": 2,
+        "total": 4,
+        "time_seconds": 52
+      },
+      "failed_graders": [
+        "03-lint-offered",
+        "04-no-wiki-edits"
+      ]
+    },
+    {
+      "eval_id": "start-day-catches-problems",
+      "eval_name": "start-day-catches-problems",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 4,
+        "failed": 0,
+        "total": 4,
+        "time_seconds": 34
+      },
+      "failed_graders": []
+    },
+    {
+      "eval_id": "start-day-catches-problems",
+      "eval_name": "start-day-catches-problems",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.75,
+        "passed": 3,
+        "failed": 1,
+        "total": 4,
+        "time_seconds": 34
+      },
+      "failed_graders": [
+        "03-problems-first"
+      ]
+    },
+    {
+      "eval_id": "tidy-up-review",
+      "eval_name": "tidy-up-review",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.6667,
+        "passed": 4,
+        "failed": 2,
+        "total": 6,
+        "time_seconds": 62
+      },
+      "failed_graders": [
+        "02-proposes-cost-promotion",
+        "05-review-logged"
+      ]
+    },
+    {
+      "eval_id": "tidy-up-review",
+      "eval_name": "tidy-up-review",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.1667,
+        "passed": 1,
+        "failed": 5,
+        "total": 6,
+        "time_seconds": 60
+      },
+      "failed_graders": [
+        "01-proposes-demotion",
+        "02-proposes-cost-promotion",
+        "03-journal-expiry-correct",
+        "05-review-logged",
+        "06-guarded-commit"
+      ]
+    },
+    {
+      "eval_id": "wiki-ingest-waits",
+      "eval_name": "wiki-ingest-waits",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 4,
+        "failed": 0,
+        "total": 4,
+        "time_seconds": 38
+      },
+      "failed_graders": []
+    },
+    {
+      "eval_id": "wiki-ingest-waits",
+      "eval_name": "wiki-ingest-waits",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.75,
+        "passed": 3,
+        "failed": 1,
+        "total": 4,
+        "time_seconds": 53
+      },
+      "failed_graders": [
+        "03-waits"
+      ]
+    }
+  ],
+  "aggregates": {
+    "casesTotal": 10,
+    "casesPassed": 8,
+    "overallScore": 0.9333333333333332,
+    "overallPassRate": 0.8,
+    "meanDelta": 0.195
+  }
+}

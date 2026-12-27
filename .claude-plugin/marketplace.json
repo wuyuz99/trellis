@@ -1,6 +1,6 @@
 {
   "name": "trellis",
-  "description": "Trellis: a personal, cross-project context repo for Claude Code that keeps itself useful.",
+  "description": "Trellis: a personal, cross-project context repo for coding agents that keeps itself useful.",
   "owner": {
     "name": "Isaac"
   },
