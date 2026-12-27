@@ -42,12 +42,54 @@ Then, in a new session: "set up my home repo" (or "adopt my home repo"). After t
 
 Then say "set up my home repo" (or "adopt my home repo"). Full documentation, privacy notes and the evidence behind each feature: [`trellis/README.md`](trellis/README.md).
 
+## What a day looks like
+
+An illustrative session, using the fictional repo in [`example/`](example/) (shortened):
+
+```text
+        ── in the home repo ──
+you:    what's on today?
+claude: Active:
+        - export-timeout (orders-api): address the review comments on PR #412, then merge.
+          (I looked the PR up: 2 comments; one asks for a statement timeout on the export query.)
+        - dashboard-filters (web): convert the selected range to UTC before the API call.
+        Suggested focus: finish export-timeout, since it's one step from done.
+
+you:    export-timeout
+claude: Paste this into a new session in the export-timeout worktree:
+          Task: export-timeout — CSV export for large accounts hits the 30s gateway timeout.
+          First read ~/projects/home-repo/tasks/export-timeout.md (decisions, gotchas, next steps)…
+
+        ── new session, in the export-timeout worktree (startup hook output) ──
+[home-repo] This directory is task tasks/export-timeout.md. Read it before starting work. …
+[home-repo] Lessons for this repo (references/lessons.md; reinforce any that help):
+  - Set statement_timeout per session for long-running queries.
+  - For large exports use the raw cursor with fetchmany(5000); the ORM iterator prefetches every row.
+  …
+
+        ── later, back in the home repo ──
+you:    export-timeout is merged, close it
+claude: Closed export-timeout:
+        Safety check   ✓ PR merged; nothing unpushed or uncommitted
+        Archive        ✓ tasks/archive/export-timeout.md (decisions, gotchas, journal digest)
+        Lessons        ✓ reinforced the statement_timeout lesson (seen 2 → 3), no duplicate
+        Lists          ✓ removed from tasks/active.md, task file deleted
+        Workspace      ✓ worktree removed; verified the folder is gone from disk
+        Journal        ✓ ## export-timeout 16:42
+        Secrets check  ✓ nothing flagged
+        Commit         ✓ close: export-timeout (not pushed)
+        The statement_timeout lesson has now come up 3 times. Make it a rule in orders-api's AGENTS.md?
+```
+
+You never ask it to write the journal or save lessons: closing the task does it. A lesson that keeps coming up gets proposed as a rule, and nothing is promoted without your OK. If you close a task from inside its own worktree, which can't remove itself, the removal is recorded and the next "what's on today?" runs it.
+
 ## Repository layout
 
 | Path | What |
 |---|---|
 | `trellis/` | The shared skill, routines, templates and helper, plus optional Claude hooks and evals. |
 | `.claude-plugin/marketplace.json` | Lets Claude Code install the plugin straight from this repo. |
+| `example/` | A small fictional home repo showing what Trellis keeps (not part of the plugin). |
 | `home-repo-workspace/` | Benchmark summary for each eval iteration, with and without the skill (raw run outputs are kept out of git). |
 
 ## Development
